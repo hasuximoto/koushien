@@ -356,23 +356,25 @@ function showPlayer(uid, tab) {
   }).join('');
   const subNote = role => (p.role !== role && !p.twoWay) ? `<p class="muted note">本職ではないため、練習での伸びは×${p.subGrow}です。</p>` : '';
 
-  let body = '';
-  if (tab === 'F') body = `<div class="pd-sum">野手総合 ${badge(overallF(p))}<span class="muted">守備適性の上位3つも含む</span></div>${statRows(STAT_KEYS.F)}${subNote('F')}`;
-  else if (tab === 'P') body = `<div class="pd-sum">投手総合 ${badge(overallP(p))}</div>${statRows(STAT_KEYS.P)}${subNote('P')}`;
-  else if (tab === 'D') body = `
+  // 4タブの中身をすべて描画して同じ場所に重ね、表示中以外は透明にする（高さは一番長いタブに合わせて固定される）
+  const panes = {};
+  panes.F = `<div class="pd-sum">野手総合 ${badge(overallF(p))}<span class="muted">守備適性の上位3つも含む</span></div>${statRows(STAT_KEYS.F)}${subNote('F')}`;
+  panes.P = `<div class="pd-sum">投手総合 ${badge(overallP(p))}</div>${statRows(STAT_KEYS.P)}${subNote('P')}`;
+  panes.D = `
     <div class="apt-grid">${POSITIONS.map(pos => `<div class="apt ${slot && slot.pos === pos ? 'now' : ''} ${p.apt[pos] < 50 ? 'weak' : ''}">
       <div class="apt-h"><b>${pos}</b>${badge(p.apt[pos])}</div>
       <small class="muted">${fmt(p.apt[pos])}${slot && slot.pos === pos ? '・いま' : ''}</small>
       <button class="small" data-apt="${pos}" ${run.P < aptUpCost(p, pos) || p.apt[pos] >= 100 ? 'disabled' : ''}>+10<small>${aptUpCost(p, pos)}P</small></button>
     </div>`).join('')}</div>
     <p class="muted note">適性50未満（薄い赤）は不慣れで守備力が大きく下がります。守備・走塁練習で、いま守っているポジションの適性が上がります。</p>`;
-  else body = `
-    <h3>特殊能力</h3>
-    <div class="trait-list">${p.traits.length ? p.traits.map(k => `<div class="trait ${TRAITS[k].good ? 'good' : 'bad'}"><b>${TRAITS[k].name}</b><span>${TRAITS[k].desc}</span></div>`).join('') : '<p class="muted">なし</p>'}</div>
-    <h3>アイテム <span class="muted">（⭐${meta.stars}）</span></h3>
-    ${ITEMS.map(it => `<div class="item-row"><span class="ic">${it.icon}</span><span><b>${it.name}</b><br><small class="muted">${it.desc}</small></span><button class="small" data-item="${it.id}" ${meta.stars < it.cost ? 'disabled' : ''}>⭐${it.cost}</button></div>`).join('')}
-    <h3>そのほか</h3>
-    <div class="muted" style="font-size:13px">成長力 <b>${letter(p.grow, 0.8, 1.35)}</b>／突破力 <b>${letter(p.brk, 0.8, 1.35)}</b>／すりへりやすさ ${'●'.repeat(p.wear)}${'○'.repeat(4 - p.wear)}${p.gen ? `／ドラフト${p.gen}世代目` : ''}</div>`;
+  panes.T = `
+    <div class="sec-h">特殊能力</div>
+    <div class="trait-grid">${p.traits.length ? p.traits.map(k => `<div class="trait ${TRAITS[k].good ? 'good' : 'bad'}"><b>${TRAITS[k].name}</b><span>${TRAITS[k].desc}</span></div>`).join('') : '<span class="muted">なし</span>'}</div>
+    <div class="sec-h">アイテム <span class="muted">（所持 ⭐${meta.stars}）</span></div>
+    <div class="item-grid">${ITEMS.map(it => `<button class="item-tile" data-item="${it.id}" ${meta.stars < it.cost ? 'disabled' : ''}>
+      <span class="ic">${it.icon}</span><b>${it.name}</b><small>${it.desc}</small><span class="cost">⭐${it.cost}</span></button>`).join('')}</div>
+    <div class="sec-h">そのほか</div>
+    <div class="muted" style="font-size:12px">成長力 <b>${letter(p.grow, 0.8, 1.35)}</b>／突破力 <b>${letter(p.brk, 0.8, 1.35)}</b>／すりへり ${'●'.repeat(p.wear)}${'○'.repeat(4 - p.wear)}${p.gen ? `／ドラフト${p.gen}世代目` : ''}</div>`;
 
   const tabs = [['F', `野手 ${rankOf(overallF(p))}`], ['P', `投手 ${rankOf(overallP(p))}`], ['D', '守備'], ['T', `特能${p.traits.length ? `(${p.traits.length})` : ''}`]];
   const html = `
@@ -397,7 +399,7 @@ function showPlayer(uid, tab) {
       </div>
       <div class="tabs pd-tabs">${tabs.map(([id, label]) => `<button class="${tab === id ? 'on' : ''}" data-tab="${id}">${label}</button>`).join('')}</div>
     </div>
-    <div class="pd-body">${body}</div>`;
+    <div class="pd-body">${Object.entries(panes).map(([id, h]) => `<div class="pane ${tab === id ? 'on' : ''}" data-pane="${id}">${h}</div>`).join('')}</div>`;
 
   const box = $('#modal-box');
   const prevScroll = box.querySelector('.pd-body') && ui.pdKeepScroll ? box.querySelector('.pd-body').scrollTop : 0;
@@ -412,7 +414,12 @@ function showPlayer(uid, tab) {
   const refresh = () => { save(); ui.pdKeepScroll = true; showPlayer(uid, tab); renderWeekIfActive(); };
   box.querySelector('[data-pa="close"]').onclick = close;
   box.querySelectorAll('[data-nav]').forEach(el => el.onclick = () => { const q = list[idx + +el.dataset.nav]; if (q) showPlayer(q.uid, tab); });
-  box.querySelectorAll('[data-tab]').forEach(el => el.onclick = () => showPlayer(uid, el.dataset.tab));
+  // タブ切り替えは表示の切り替えだけ（再描画しないので大きさも変わらない）
+  box.querySelectorAll('[data-tab]').forEach(el => el.onclick = () => {
+    tab = ui.pdTab = el.dataset.tab;
+    box.querySelectorAll('[data-tab]').forEach(b => b.classList.toggle('on', b === el));
+    box.querySelectorAll('[data-pane]').forEach(x => x.classList.toggle('on', x.dataset.pane === tab));
+  });
   const m = box.querySelector('[data-pa="maint"]');
   if (m) m.onclick = () => { if (maintain(run, p)) toast(`${p.name} がピカピカになった！`); refresh(); };
   box.querySelectorAll('[data-lb]').forEach(el => el.onclick = () => { if (limitBreak(run, p, el.dataset.lb)) toast(`${STAT_LABEL[el.dataset.lb]}の限界が上がった！`); refresh(); });
