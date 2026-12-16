@@ -84,6 +84,7 @@ VIEWS.title = function renderTitle() {
       <div class="icons">✏️📏✂️🖊️</div>
       <div class="big">ぶんぐナイン</div>
       <div class="muted">文房具たちの3年間・高校野球育成ゲーム</div>
+      <div class="ver">ver </div>
     </div>
     <div class="card stats-strip">
       <div><span class="muted">周回</span><b>${meta.runs}</b></div>

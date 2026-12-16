@@ -362,3 +362,4 @@ h3 { font-size: 15px; }
 .tp-table td small { margin-left: 3px; font-size: 11px; }
 .tp-tr { display: grid; grid-template-columns: 36px minmax(0, 1fr); align-items: start; gap: 4px; margin: 4px 0; font-size: 12px; }
 .tp-tr .traits { margin: 0; }
+.title-logo .ver { font-size: 12px; color: var(--muted); margin-top: 2px; letter-spacing: 1px; }
