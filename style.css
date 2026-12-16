@@ -340,3 +340,25 @@ h3 { font-size: 15px; }
 .mg-dots i { width: 14px; height: 14px; border-radius: 50%; border: 2px solid #fff; display: inline-block; }
 .mg-dots i.rP { background: #ffd54a; } .mg-dots i.rG { background: #7CFC9A; } .mg-dots i.rM { background: #ff8a80; }
 .minigame.holding .lane { box-shadow: 0 0 0 4px rgba(255, 213, 74, .6); }
+
+/* 限界到達の通知 */
+.tag.cap { color: #fff; background: #e8710a; border-color: #e8710a; font-weight: 700; }
+.maxmark { display: inline-block; color: #fff !important; background: #e8710a; border-radius: 4px; padding: 0 4px; font-weight: 800; font-size: 10px !important; width: fit-content; }
+.srow .lb.hot:not(:disabled) { background: #fff1e0; border-color: #e8710a; box-shadow: 0 2px 0 #e8710a; }
+.cap-note { background: #fff1e0; border: 2px solid #e8710a; border-radius: 10px; padding: 8px 10px; margin-top: 8px; }
+.cap-note ul { margin: 4px 0; padding-left: 18px; }
+.cap-note small { color: var(--muted); }
+
+/* 図鑑: 選手の初期・現在 */
+.dex div.tap { cursor: pointer; position: relative; }
+.dex div.tap:active { background: var(--green-l); }
+.dex .dgen { position: absolute; top: 2px; right: 3px; font-style: normal; font-size: 10px; }
+.tp-head { display: flex; gap: 10px; align-items: center; }
+.tp-head .ic { font-size: 40px; }
+.tp-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.tp-table th { font-size: 11px; color: var(--muted); font-weight: 400; text-align: left; padding: 2px 4px; }
+.tp-table tr.sec th { font-size: 13px; color: var(--ink); font-weight: 800; padding-top: 8px; border-bottom: 1.5px solid var(--border); }
+.tp-table td { padding: 4px; border-bottom: 1px dashed var(--border); white-space: nowrap; }
+.tp-table td small { margin-left: 3px; font-size: 11px; }
+.tp-tr { display: grid; grid-template-columns: 36px minmax(0, 1fr); align-items: start; gap: 4px; margin: 4px 0; font-size: 12px; }
+.tp-tr .traits { margin: 0; }

@@ -288,6 +288,7 @@ function playerRow(p) {
       <div class="sub">${s ? `<span class="tag good">${s.no}番 ${s.pos}</span>` : '<span class="tag">控え</span>'}<span class="cond" title="${condName(p.cond)}">${condIcon(p.cond)}</span>
         ${p.worn ? '<span class="tag bad">ボロボロ</span>' : `<span class="bar ${low ? 'low' : ''}"><i style="width:${p.tsuya}%"></i></span>${low ? '<span class="tag bad">ツヤ注意</span>' : ''}`}
         ${p.awake ? '<span class="tag awake">覚醒中</span>' : ''}
+        ${(() => { const n = cappedKeys(p).length; return n ? `<span class="tag cap" title="限界に達している能力の数">限界${n}</span>` : ''; })()}
         ${trs.length ? `<span class="tr-dots">${trs.map(t => `<i class="d-${t.tier}"></i>`).join('')}</span>` : ''}
       </div></div>
     <div class="ranks" style="flex-direction:column;align-items:flex-end;gap:2px;font-size:11px"><span>野手${badge(overallF(p))}</span><span>投手${badge(overallP(p))}</span></div>
@@ -400,11 +401,11 @@ function showPlayer(uid, tab) {
     const cost = limitBreakCost(p, k, run);
     const lb = p.lb[k] || 0;
     return `<div class="srow">
-      <div class="sl">${STAT_LABEL[k]}${k === 'velo' ? `<small>${veloKmh(p.s[k])}km/h</small>` : ''}${ce[k] ? `<small class="${ce[k] > 0 ? 'cg' : 'cb'}">相性${ce[k] > 0 ? '+' : ''}${ce[k]}</small>` : ''}</div>
+      <div class="sl">${STAT_LABEL[k]}${atCap(p, k) ? '<small class="maxmark">MAX</small>' : ''}${k === 'velo' ? `<small>${veloKmh(p.s[k])}km/h</small>` : ''}${ce[k] ? `<small class="${ce[k] > 0 ? 'cg' : 'cb'}">相性${ce[k] > 0 ? '+' : ''}${ce[k]}</small>` : ''}</div>
       ${badge(p.s[k])}
       <div class="sb"><div class="sbar"><i style="width:${p.s[k] / STAT_MAX * 100}%"></i><b style="left:${p.cap[k] / STAT_MAX * 100}%"></b></div>
         <small>${fmt(p.s[k])}<span class="muted"> / 限界${fmt(p.cap[k])}</span></small></div>
-      <button class="small lb" data-lb="${k}" ${run.P < cost || !canLimitBreak(p, k) ? 'disabled' : ''}>${lb >= LB_MAX ? '突破済' : `限界+5<small>${cost}P (${lb}/${LB_MAX})</small>`}</button>
+      <button class="small lb ${atCap(p, k) && canLimitBreak(p, k) ? 'hot' : ''}" data-lb="${k}" ${run.P < cost || !canLimitBreak(p, k) ? 'disabled' : ''}>${lb >= LB_MAX ? '突破済' : `限界+5<small>${cost}P (${lb}/${LB_MAX})</small>`}</button>
     </div>`;
   };
   const subNote = role => (p.role !== role && !p.twoWay) ? `<p class="muted note">本職ではないため、練習での伸びは×${p.subGrow}です。</p>` : '';
@@ -580,6 +581,10 @@ async function showPracticeReport(rep) {
     if (t.worn) return `<li style="color:var(--red)">${p.icon}${p.name} がボロボロになってしまった……</li>`;
     return `<li>${p.icon}${p.name} が <span class="tag tr-${traitTier(t.to)}">${traitName(t.fam, t.to)}</span> に！</li>`;
   }).join('');
+  // 今週はじめて限界に達した本職の能力（選手ごとにまとめる）
+  const capBy = {};
+  for (const c of rep.capped) (capBy[c.uid] = capBy[c.uid] || []).push(STAT_LABEL[c.k]);
+  const capLines = Object.entries(capBy).map(([uid, ks]) => { const p = findP(+uid); return `<li>${p.icon}${p.name}：${ks.join('・')}</li>`; }).join('');
   const learned = rep.learned.map(l => { const p = findP(l.uid); return `<li>${p.icon}${p.name} が<b>${STAT_LABEL[l.k]}</b>を覚えた！</li>`; }).join('');
   const brks = [...new Set(rep.breaks)].map(uid => findP(uid)).filter(Boolean);
   const res = ci.results.map(r => ({ P: '<span class="rs p">PERFECT</span>', G: '<span class="rs g">GOOD</span>', M: '<span class="rs m">MISS</span>' }[r])).join('');
@@ -591,7 +596,8 @@ async function showPracticeReport(rep) {
     <h3>よく伸びた選手</h3>
     <ul>${top.map(g => { const p = findP(g.uid); return `<li>${p.icon}${p.name} +${g.total.toFixed(1)}</li>`; }).join('') || '<li>伸びた選手はいなかった……</li>'}</ul>
     ${brks.length ? `<p>💥 限界突破：${brks.map(p => p.icon + p.name).join('、')}</p>` : ''}
-    ${traitLines || learned ? `<ul>${traitLines}${learned}</ul>` : ''}`, [{ label: 'OK', value: 1, cls: 'primary' }]);
+    ${traitLines || learned ? `<ul>${traitLines}${learned}</ul>` : ''}
+    ${capLines ? `<div class="cap-note"><b>📈 限界に到達！</b><ul>${capLines}</ul><small>このままでは伸びにくくなります。選手詳細の「限界+5」で限界突破しましょう。</small></div>` : ''}`, [{ label: 'OK', value: 1, cls: 'primary' }]);
 }
 
 async function showEvent(ev) {
@@ -861,7 +867,8 @@ VIEWS.dex = function renderDex() {
   let body = '';
   if (tab === 'players') body = `<div class="dex">${PLAYER_TEMPLATES.map(t => {
     const seen = d.players[t.id], unlocked = t.unlock <= meta.runs;
-    return `<div class="${seen ? '' : 'locked'}"><span class="ic">${seen ? t.icon : '❔'}</span>${seen ? t.name : unlocked ? '未遭遇' : `${t.unlock}周で解放`}<br><span class="muted">${seen ? (t.style || (t.role === 'P' ? '投手' : t.pos + '手')) + '・★' + t.tier : ''}</span></div>`;
+    const gen = meta.draft[t.id] ? meta.draft[t.id].gen : 0;
+    return `<div class="${seen ? 'tap' : 'locked'}" ${seen ? `data-tpl="${t.id}"` : ''}>${gen ? `<i class="dgen">🎖️${gen}</i>` : ''}<span class="ic">${seen ? t.icon : '❔'}</span>${seen ? t.name : unlocked ? '未遭遇' : `${t.unlock}周で解放`}<br><span class="muted">${seen ? (t.style || (t.role === 'P' ? '投手' : t.pos + '手')) + '・★' + t.tier : ''}</span></div>`;
   }).join('')}</div>`;
   else if (tab === 'coaches' || tab === 'managers') {
     const list = tab === 'coaches' ? COACHES : MANAGERS;
@@ -883,8 +890,45 @@ VIEWS.dex = function renderDex() {
     <div class="tabs dex-tabs">${tabs.map(([k, l]) => `<button class="${tab === k ? 'on' : ''}" data-tab="${k}">${l}<small>${pct(k)}</small></button>`).join('')}</div>
     ${body}`;
   app.querySelectorAll('[data-tab]').forEach(el => el.onclick = () => { ui.dexTab = el.dataset.tab; render(); });
+  app.querySelectorAll('[data-tpl]').forEach(el => el.onclick = () => showTemplate(el.dataset.tpl));
+  if (tab === 'players') app.querySelector('.dex').insertAdjacentHTML('beforebegin', '<p class="muted">選手をタップすると、初期能力とドラフト登録で強くなった現在の能力を見比べられます。</p>');
   bind({ back: () => go('title') });
 };
+
+// 図鑑: 選手の初期能力と現在の能力（ドラフト登録の補正込み）
+function showTemplate(id) {
+  const t = tmpl(id);
+  const pf = templateProfile(t, meta);
+  const diff = (a, b) => (b > a ? `<small class="cg">+${b - a}</small>` : '');
+  const row = k => {
+    const st = pf.stat[k], cp = pf.cap[k];
+    if (!st) return PITCH_KEYS.includes(k) ? '' : `<tr><td>${STAT_LABEL[k]}</td><td colspan="3" class="muted">低め（個体差）</td></tr>`;
+    return `<tr><td>${STAT_LABEL[k]}</td><td>${badge(st.base)}<small>${st.base}</small></td><td>${badge(st.now)}<small>${st.now}</small>${diff(st.base, st.now)}</td><td class="muted">${cp.base}${cp.now > cp.base ? ` → <b class="cg">${cp.now}</b>` : ''}</td></tr>`;
+  };
+  const section = (title, keys) => `<tr class="sec"><th colspan="4">${title}</th></tr>${keys.map(row).join('')}`;
+  const sections = [section('野手能力', STAT_KEYS.F), section('投手能力', STAT_KEYS.P)];
+  if (t.role === 'P') sections.reverse();
+  const trTags = tr => traitList({ tr }).map(traitTag).join('') || '<span class="muted">なし</span>';
+  const pitchNone = t.role === 'P' || t.sub ? PITCH_KEYS.filter(k => !pf.stat[k]).map(k => STAT_LABEL[k]) : [];
+  modal(`
+    <div class="tp-head"><span class="ic">${t.icon}</span><div><h2 style="margin:0">${t.name}${pf.gen ? ` <span class="tag awake">🎖️${pf.gen}世代目</span>` : ''}</h2>
+      <div class="muted">${t.style || (t.role === 'P' ? '投手' : POS_NAME[t.pos])}・★${t.tier}${t.unlock ? `・${t.unlock}周で解放` : ''}</div></div></div>
+    <p class="muted" style="font-size:12px">1年生が入部希望で入ってくるときの目安です（実際は個体差やスカウトの種類で上下します）。<br>
+      ${pf.gen ? `ドラフト登録${pf.gen}世代目なので、本職の初期能力と限界が<b>+${pf.db}</b>されています。` : 'まだドラフト登録されていないので、初期＝現在です。'}</p>
+    <table class="tp-table">
+      <tr><th>能力</th><th>初期</th><th>現在</th><th>限界の目安</th></tr>
+      ${sections.join('')}
+    </table>
+    ${pitchNone.length ? `<p class="muted" style="font-size:12px">持っていない球種：${pitchNone.join('・')}</p>` : ''}
+    <h3>サブ能力の目安</h3>
+    <div class="sub-grid">${['grow', 'brk', 'rot'].map(k => `<div><span>${SUB_LABEL[k]}</span>${badge(pf.sub[k])}</div>`).join('')}</div>
+    <p class="muted" style="font-size:12px">覚醒力・安定感・チームスピリット・うんは個体差が大きい能力です。</p>
+    <h3>特殊能力</h3>
+    <div class="tp-tr"><span class="muted">初期</span><div class="traits">${trTags(pf.trBase)}</div></div>
+    <div class="tp-tr"><span class="muted">現在</span><div class="traits">${trTags(pf.trNow)}</div></div>
+    ${pf.gen ? '<p class="muted" style="font-size:12px">「現在」はドラフト登録で引き継いだ特殊能力を含みます。</p>' : ''}`,
+    [{ label: 'とじる', value: 1 }]);
+}
 
 // ---------- 実績 ----------
 VIEWS.ach = function renderAch() {

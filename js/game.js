@@ -248,6 +248,34 @@ function fillSubStats(tpl, s, cap, bonus) {
   }
 }
 
+// 図鑑用: 1年生・入部希望で入ってくるときの能力の目安（乱数を除いた値）
+// base: 初期（ドラフト補正なし） / now: 現在（ドラフト登録の世代ボーナス込み）
+function templateProfile(tpl, meta) {
+  const d = meta.draft && meta.draft[tpl.id];
+  const db = d ? draftBonus(d.gen) : 0;
+  const stat = {}, cap = {};
+  for (const k of ALL_KEYS) {
+    const main = STAT_KEYS[tpl.role].includes(k);
+    const src = main ? tpl.base : tpl.sub;
+    const b = src ? (src[k] || 0) : null; // null = 本職でない側（ランダムで低め）
+    if (b === null || (PITCH_KEYS.includes(k) && !(b > 0))) { stat[k] = null; cap[k] = null; continue; }
+    if (main) {
+      stat[k] = { base: b, now: Math.min(100, b + db) };
+      cap[k] = { base: Math.min(100, b + 34 + tpl.tier * 4 + 1), now: Math.min(100 + db, b + 34 + tpl.tier * 4 + 1 + db) };
+    } else { // 二刀流・準二刀流の本職でない側（世代ボーナスは半分ではなく全部のる）
+      stat[k] = { base: b, now: Math.min(100, b + db) };
+      cap[k] = { base: Math.min(100, b + 34 + tpl.tier * 4 + 1), now: Math.min(100, b + 34 + tpl.tier * 4 + 1) };
+    }
+  }
+  const sub = {
+    grow: Math.round((tpl.grow - 0.55) / 0.9 * 100), brk: Math.round((tpl.brk - 0.5) * 100), rot: Math.round(90 - (tpl.wear - 1) * 25),
+  };
+  const trBase = convertOldTraits(tpl.traits);
+  const trNow = Object.assign({}, trBase);
+  if (d) for (const [f, lv] of Object.entries(d.traits || {})) if (TRAIT_FAMILIES[f] && (lv > (trNow[f] || 0) || (lv < 0 && !trNow[f]))) trNow[f] = lv;
+  return { stat, cap, sub, trBase, trNow, gen: d ? d.gen : 0, db };
+}
+
 function makePlayer(run, tpl, grade, quality, meta) {
   // quality: 0=入部希望, 1=スカウト, 2=裏スカウト, 3=伝説のスカウト
   const gradeBonus = (grade - 1) * 7;
@@ -617,6 +645,14 @@ function teamPower(run) {
   return Math.round(sum * 1.1);
 }
 
+// ---------- 限界 ----------
+// 能力が限界に達しているか（突破で上限がわずかに伸びても「到達」とみなす）
+const atCap = (p, k) => p.cap[k] > 0 && p.s[k] >= p.cap[k] - 0.5;
+// 限界到達をすでに通知したか（限界突破で上限が上がると、また通知できるようにリセット）
+const capSeen = (p, k) => !!(p.capNote && p.capNote[k]);
+// 本職の能力のうち限界に達しているもの
+const cappedKeys = p => mainKeys(p).filter(k => atCap(p, k));
+
 // ---------- Pを使った強化（突破力が高いほど安い） ----------
 const brkDiscount = (run, p) => clamp(1.35 - subv(run, p, 'brk') / 100 * 0.7, 0.55, 1.35);
 const aptUpCost = (p, pos, run) => Math.round((20 + p.apt[pos] * 0.8) * (pos === '捕' ? 1.3 : 1) * (run ? brkDiscount(run, p) : 1));
@@ -632,7 +668,7 @@ const canLimitBreak = (p, k) => p.cap[k] > 0 && p.cap[k] < STAT_MAX && (p.lb[k] 
 function limitBreak(run, p, k) {
   const c = limitBreakCost(p, k, run);
   if (run.P < c || !canLimitBreak(p, k)) return false;
-  run.P -= c; p.cap[k] = Math.min(STAT_MAX, p.cap[k] + 5); p.lb[k] = (p.lb[k] || 0) + 1; return true;
+  run.P -= c; p.cap[k] = Math.min(STAT_MAX, p.cap[k] + 5); p.lb[k] = (p.lb[k] || 0) + 1; if (p.capNote) delete p.capNote[k]; return true;
 }
 const maintainCost = (p, run) => Math.round(15 + (run ? wearRate(run, p) : 2) * 12);
 function maintain(run, p) {
@@ -706,7 +742,7 @@ function autoAttempt(run, from = 0) {
 function applyPractice(run, meta, practiceId, chainN, rank = 'C') {
   const pr = PRACTICES.find(x => x.id === practiceId);
   const coach = coachOf(run), school = schoolOf(run);
-  const report = { practice: pr, chain: chainN, rank, gains: [], traits: [], breaks: [], learned: [], P: 0, levelUp: false };
+  const report = { practice: pr, chain: chainN, rank, gains: [], traits: [], breaks: [], learned: [], capped: [], P: 0, levelUp: false };
   const lv = practiceLv(run, practiceId);
   const mul = chainMultiplier(chainN) * RANK_MUL[rank] * (1 + (lv - 1) * 0.12) * (isFav(run, practiceId) ? 1.3 : 1);
   const teach = 0.85 + rankIdx(coach.teach) * 0.07;
@@ -757,6 +793,8 @@ function applyPractice(run, meta, practiceId, chainN, rank = 'C') {
       const slot = run.order.find(s => s.uid === p.uid && s.pos !== '投');
       if (slot && p.apt[slot.pos] < 100) p.apt[slot.pos] = Math.min(100, p.apt[slot.pos] + (p.apt[slot.pos] < 60 ? 1.6 : 0.8) * Math.sqrt(mul) * rnd(0.7, 1.3));
     }
+    // 本職の能力が今週はじめて限界に達したら通知
+    for (const k of new Set(gains.map(x => x[0]))) if (mk.includes(k) && atCap(p, k) && !capSeen(p, k)) { report.capped.push({ uid: p.uid, k }); p.capNote = p.capNote || {}; p.capNote[k] = true; }
     if (total > 0) report.gains.push({ uid: p.uid, total });
     // 特殊能力の習得（すでに持っていれば段階が上がる）
     if (chance(0.012 * gm * mul * (p.awake > 0 ? 2 : 1))) {
