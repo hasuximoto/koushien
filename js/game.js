@@ -1,0 +1,782 @@
+// ===== ぶんぐナイン ゲームロジック（DOMに依存しない） =====
+
+const rnd = (a, b) => a + Math.random() * (b - a);
+const rint = (a, b) => Math.floor(rnd(a, b + 1));
+const pick = arr => arr[Math.floor(Math.random() * arr.length)];
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const chance = p => Math.random() < p;
+function shuffle(a) { a = a.slice(); for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; }
+
+const STAT_MAX = 120;
+
+function rankOf(v) {
+  if (v >= 100) return 'S+';
+  if (v >= 90) return 'S';
+  if (v >= 80) return 'A';
+  if (v >= 70) return 'B';
+  if (v >= 60) return 'C';
+  if (v >= 50) return 'D';
+  if (v >= 40) return 'E';
+  if (v >= 30) return 'F';
+  return 'G';
+}
+const veloKmh = v => Math.round(112 + v * 0.45);
+
+// ---------- メタ(周回をまたぐ)データ ----------
+const META_KEY = 'bungu9_meta_v1';
+const RUN_KEY = 'bungu9_run_v1';
+
+function defaultMeta() {
+  return { runs: 0, stars: 0, best: 0, history: [], seen: {}, compats: {}, draft: {}, settings: { autoPractice: false } };
+}
+function loadMeta() {
+  try { const m = JSON.parse(localStorage.getItem(META_KEY)); if (m) return Object.assign(defaultMeta(), m); } catch (e) { }
+  return defaultMeta();
+}
+function saveMeta(meta) { try { localStorage.setItem(META_KEY, JSON.stringify(meta)); } catch (e) { } }
+function loadRun() { try { return JSON.parse(localStorage.getItem(RUN_KEY)); } catch (e) { return null; } }
+function saveRun(run) { try { localStorage.setItem(RUN_KEY, JSON.stringify(run)); } catch (e) { } }
+function clearRun() { try { localStorage.removeItem(RUN_KEY); } catch (e) { } }
+
+const unlockedTemplates = meta => PLAYER_TEMPLATES.filter(t => t.unlock <= meta.runs);
+const unlockedCoaches = meta => COACHES.filter(c => c.unlock <= meta.runs);
+const unlockedSchools = meta => SCHOOL_TYPES.filter(s => s.unlock <= meta.runs);
+const legendScoutUnlocked = meta => meta.runs >= 4;
+
+// ---------- 選手生成 ----------
+// ドラフト登録の世代ボーナス（1世代ごとに初期能力・限界+2、最大+10）
+const draftBonus = gen => Math.min(10, gen * 2);
+
+function makePlayer(run, tpl, grade, quality, meta) {
+  // quality: 0=入部希望, 1=スカウト, 2=伝説のスカウト
+  const keys = STAT_KEYS[tpl.role];
+  const gradeBonus = (grade - 1) * 7;
+  const qBonus = quality * 4;
+  const d = meta && meta.draft && meta.draft[tpl.id];
+  const db = d ? draftBonus(d.gen) : 0;
+  const s = {}, cap = {};
+  for (const k of keys) {
+    s[k] = clamp(tpl.base[k] + rnd(-6, 6) + gradeBonus + qBonus + db, 10, 100);
+    cap[k] = clamp(Math.round(tpl.base[k] + 34 + tpl.tier * 4 + rnd(-8, 10) + quality * 4 + db), Math.round(s[k]) + 5, 100 + db);
+  }
+  // ドラフト登録された選手は特殊能力を引き継ぐ
+  const traits = d ? [...new Set(d.traits.concat(tpl.traits))].filter(k => TRAITS[k]) : tpl.traits.slice();
+  if (traits.includes('chance') && traits.includes('chance_bad')) traits.splice(traits.indexOf('chance_bad'), 1);
+  if (traits.includes('mood') && traits.includes('mood_bad')) traits.splice(traits.indexOf('mood_bad'), 1);
+  // スカウトほど特殊能力が付きやすい
+  const extra = quality === 2 ? 2 : quality === 1 ? 1 : (chance(0.25) ? 1 : 0);
+  for (let i = 0; i < extra; i++) addRandomTrait({ role: tpl.role, traits }, true);
+  if (quality === 0 && chance(0.25)) addRandomTrait({ role: tpl.role, traits }, false);
+  return {
+    uid: ++run.uidSeq, tid: tpl.id, name: tpl.name, icon: tpl.icon, role: tpl.role, pos: tpl.pos, tier: tpl.tier,
+    grade, s, cap,
+    grow: +(tpl.grow * rnd(0.9, 1.1) * (1 + quality * 0.05)).toFixed(2),
+    brk: +(tpl.brk * rnd(0.9, 1.1)).toFixed(2),
+    wear: tpl.wear,
+    tsuya: 100, worn: false, cond: 0, traits,
+    awake: 0, awakeCount: 0, tenure: 0, spirit: rint(20, 60) + tpl.tier * 10,
+    gen: d ? d.gen : 0,
+  };
+}
+
+function addRandomTrait(p, good) {
+  const pool = Object.keys(TRAITS).filter(k => {
+    const t = TRAITS[k];
+    if (t.good !== good) return false;
+    if (t.role !== '*' && t.role !== p.role) return false;
+    if (p.traits.includes(k)) return false;
+    // 相反する能力は持たない
+    if (k === 'chance_bad' && p.traits.includes('chance')) return false;
+    if (k === 'chance' && p.traits.includes('chance_bad')) return false;
+    if (k === 'mood_bad' && p.traits.includes('mood')) return false;
+    if (k === 'mood' && p.traits.includes('mood_bad')) return false;
+    return true;
+  });
+  if (!pool.length) return null;
+  const k = pick(pool);
+  p.traits.push(k);
+  return k;
+}
+function removeBadTrait(p) {
+  const bad = p.traits.filter(k => !TRAITS[k].good);
+  if (!bad.length) return null;
+  const k = pick(bad);
+  p.traits = p.traits.filter(x => x !== k);
+  return k;
+}
+
+function overall(p) {
+  const keys = STAT_KEYS[p.role];
+  return keys.reduce((a, k) => a + p.s[k], 0) / keys.length;
+}
+
+// ---------- 周回の開始 ----------
+function newRun(meta, schoolId, coachId) {
+  const school = SCHOOL_TYPES.find(s => s.id === schoolId);
+  const coach = COACHES.find(c => c.id === coachId);
+  const run = {
+    school: school.id, coach: coach.id, year: 1, week: 1, P: school.startP, pop: school.pop,
+    players: [], uidSeq: 0, titles: 0, gameWins: 0, results: [], tIndex: 0,
+    phase: 'recruit', recruit: null, pendingEvent: null, log: [], usedItems: 0, runNo: meta.runs + 1, alumni: [],
+  };
+  // 初期部員: 2・3年生の先輩たち
+  const pool = unlockedTemplates(meta).filter(t => t.tier <= 1 + Math.max(0, school.tierBonus));
+  const fielders = shuffle(pool.filter(t => t.role === 'F'));
+  const pitchers = shuffle(pool.filter(t => t.role === 'P'));
+  const n = school.id === 'weak' ? 6 : school.id === 'strong' ? 9 : 8;
+  const picks = [pitchers[0], ...fielders.slice(0, n - 1)];
+  picks.forEach((t, i) => run.players.push(makePlayer(run, t, i % 2 === 0 ? 3 : 2, school.id === 'strong' ? 1 : 0, meta)));
+  startRecruit(run, meta);
+  return run;
+}
+
+// ---------- 勧誘 ----------
+function startRecruit(run, meta) {
+  run.phase = 'recruit';
+  const school = SCHOOL_TYPES.find(s => s.id === run.school);
+  const count = 5 + Math.floor(run.pop / 25);
+  run.recruit = { candidates: genCandidates(run, meta, count, 0, school.tierBonus), scouted: false, legend: false, chosen: [] };
+}
+function genCandidates(run, meta, n, quality, tierBonus) {
+  const pool = unlockedTemplates(meta);
+  const maxTier = clamp(1 + quality + (run.pop >= 60 ? 1 : 0) + tierBonus, 1, 4);
+  const minTier = quality === 2 ? 3 : 1;
+  let cands = pool.filter(t => t.tier <= maxTier && t.tier >= Math.min(minTier, maxTier));
+  const owned = new Set(run.players.map(p => p.tid));
+  const fresh = cands.filter(t => !owned.has(t.id));
+  if (fresh.length >= n) cands = fresh;
+  const out = [];
+  // ドラフト登録した選手は出会いやすい（ティアに関係なく、一定確率で候補の先頭に入る）
+  const drafted = shuffle(pool.filter(t => meta.draft[t.id] && !owned.has(t.id) && chance(0.35)));
+  const rest = shuffle(cands).filter(t => !drafted.includes(t));
+  const sh = drafted.slice(0, Math.max(1, Math.floor(n / 2))).concat(rest);
+  // 投手を最低1人は混ぜる
+  const pit = sh.find(t => t.role === 'P');
+  if (pit) out.push(pit);
+  for (const t of sh) { if (out.length >= n) break; if (!out.includes(t)) out.push(t); }
+  while (out.length < n) out.push(pick(cands));
+  return out.map(t => makePlayer(run, t, 1, quality, meta));
+}
+function doScout(run, meta, legend) {
+  const cost = legend ? 200 : 80;
+  if (run.P < cost) return false;
+  if (legend ? run.recruit.legend : run.recruit.scouted) return false;
+  run.P -= cost;
+  const school = SCHOOL_TYPES.find(s => s.id === run.school);
+  run.recruit.candidates.push(...genCandidates(run, meta, 3, legend ? 2 : 1, school.tierBonus));
+  if (legend) run.recruit.legend = true; else run.recruit.scouted = true;
+  return true;
+}
+const MAX_ROSTER = 15;
+function recruitValid(run) {
+  const chosen = run.recruit.candidates.filter(c => run.recruit.chosen.includes(c.uid));
+  const total = run.players.length + chosen.length;
+  const pitchers = run.players.concat(chosen).filter(p => p.role === 'P').length;
+  if (total > MAX_ROSTER) return `部員は${MAX_ROSTER}人までです`;
+  if (total < 9) return `試合には9人以上必要です（あと${9 - total}人）`;
+  if (pitchers < 1) return '投手が1人以上必要です';
+  return null;
+}
+function finishRecruit(run, meta) {
+  const chosen = run.recruit.candidates.filter(c => run.recruit.chosen.includes(c.uid));
+  run.players.push(...chosen);
+  chosen.forEach(p => { meta.seen[p.tid] = true; });
+  run.players.forEach(p => { meta.seen[p.tid] = true; });
+  run.recruit = null;
+  run.phase = 'week';
+}
+
+// ---------- 相性 ----------
+function activeCompats(run) {
+  const ids = new Set(run.players.map(p => p.tid));
+  return COMPATS.filter(c => ids.has(c[0]) && ids.has(c[1]));
+}
+const compatKey = c => c[0] + '+' + c[1];
+function compatBonus(run, p) {
+  let b = 0;
+  for (const c of activeCompats(run)) if (c[0] === p.tid || c[1] === p.tid) b += c[2];
+  return b;
+}
+// 試合・チーム力で使う実効能力
+function effStat(run, p, k) {
+  const condMul = 1 + p.cond * 0.04;
+  return Math.max(1, (p.s[k] + compatBonus(run, p)) * condMul);
+}
+
+// ---------- オーダー ----------
+function lineup(run) {
+  const F = run.players.filter(p => p.role === 'F').sort((a, b) => overall(b) - overall(a));
+  const P = run.players.filter(p => p.role === 'P').sort((a, b) => overall(b) - overall(a));
+  const starters = F.slice(0, 8);
+  return { starters, pitchers: P, bench: F.slice(8) };
+}
+function teamPower(run) {
+  const { starters, pitchers } = lineup(run);
+  let sum = 0;
+  for (const p of starters) for (const k of STAT_KEYS.F) sum += effStat(run, p, k);
+  sum += (8 - starters.length) * 4 * 20;
+  if (pitchers[0]) for (const k of STAT_KEYS.P) sum += effStat(run, pitchers[0], k) * 2;
+  if (pitchers[1]) for (const k of STAT_KEYS.P) sum += effStat(run, pitchers[1], k) * 0.5;
+  return Math.round(sum * 1.1);
+}
+
+// ---------- 練習 ----------
+function coachOf(run) { return COACHES.find(c => c.id === run.coach); }
+
+// chain: ミニゲームの連続成功数(0〜24)
+function applyPractice(run, meta, practiceId, chainN) {
+  const pr = PRACTICES.find(x => x.id === practiceId);
+  const coach = coachOf(run);
+  const report = { practice: pr, chain: chainN, gains: [], traits: [], breaks: [] };
+  const chainMul = 1 + chainN * 0.04;
+  const moodGuard = run.players.some(p => p.traits.includes('mood'));
+  const moodBad = run.players.some(p => p.traits.includes('mood_bad'));
+
+  for (const p of run.players) {
+    p.tenure++;
+    if (pr.id === 'rest') {
+      p.cond = clamp(p.cond + 1, -2, 2);
+      if (!p.worn) p.tsuya = clamp(p.tsuya + 6, 0, 100);
+      continue;
+    }
+    if (p.worn) continue;
+    const condMul = 1 + p.cond * 0.08;
+    const awakeMul = p.awake > 0 ? 2.2 : 1;
+    let total = 0;
+    for (const [k, w] of Object.entries(pr.gains)) {
+      if (!(k in p.s)) continue;
+      const g = 1.45 * w * coach.teach * p.grow * condMul * awakeMul * chainMul * rnd(0.7, 1.3);
+      if (p.s[k] + g <= p.cap[k]) {
+        p.s[k] += g; total += g;
+      } else {
+        // 限界を超える「突破」: 突破力に比例、能力が高いほど伸びにくい
+        const room = Math.max(0, p.cap[k] - p.s[k]);
+        p.s[k] += room; total += room;
+        if (p.cap[k] < STAT_MAX) {
+          const br = p.brk * 0.5 * w * (60 / Math.max(60, p.cap[k])) * chainMul * (p.awake > 0 ? 2 : 1) * rnd(0.5, 1.2);
+          p.cap[k] = Math.min(STAT_MAX, p.cap[k] + br);
+          p.s[k] = Math.min(p.cap[k], p.s[k] + br * 0.6);
+          total += br * 0.6;
+          if (br > 0.8) report.breaks.push(p.uid);
+        }
+      }
+    }
+    if (total > 0) report.gains.push({ uid: p.uid, total });
+    // 特殊能力の習得
+    if (chance(0.012 * p.grow * chainMul * (p.awake > 0 ? 2 : 1))) {
+      const k = addRandomTrait(p, true);
+      if (k) report.traits.push({ uid: p.uid, k });
+    }
+    // すりへり
+    p.tsuya -= p.wear * pr.wear * rnd(0.8, 1.2);
+    if (p.tsuya <= 0) { p.tsuya = 0; p.worn = true; report.traits.push({ uid: p.uid, worn: true }); }
+    // 調子の変動
+    const swing = moodGuard ? 0.12 : moodBad ? 0.35 : 0.22;
+    if (chance(swing)) p.cond = clamp(p.cond + (chance(0.5) ? 1 : -1), -2, 2);
+  }
+  return report;
+}
+
+// 週の終わりの処理: 覚醒判定、P収入など
+function endOfWeek(run) {
+  const notes = [];
+  for (const p of run.players) {
+    if (p.awake > 0) { p.awake--; continue; }
+    if (p.worn) continue;
+    const base = 0.004 + Math.min(0.01, p.tenure * 0.0002);
+    const rate = p.awakeCount > 0 ? base * 0.25 : base;
+    if (chance(rate)) { p.awake = 4; p.awakeCount++; notes.push(`${p.icon}${p.name} が覚醒した！ しばらく急成長する！`); }
+  }
+  run.P += 8 + Math.floor(run.pop / 6);
+  return notes;
+}
+
+// ---------- 選手の強化（Pを使う） ----------
+const maintainCost = p => 15 + p.wear * 12;
+function maintain(run, p) {
+  const c = maintainCost(p);
+  if (p.worn || run.P < c) return false;
+  run.P -= c; p.tsuya = 100; return true;
+}
+const limitBreakCost = (p, k) => Math.round(30 + Math.max(0, p.cap[k] - 50) * 2.2);
+function limitBreak(run, p, k) {
+  const c = limitBreakCost(p, k);
+  if (run.P < c || p.cap[k] >= STAT_MAX) return false;
+  run.P -= c; p.cap[k] = Math.min(STAT_MAX, p.cap[k] + 5); return true;
+}
+function useItem(run, meta, itemId, p) {
+  const item = ITEMS.find(i => i.id === itemId);
+  if (meta.stars < item.cost) return { ok: false, msg: 'スターが足りません' };
+  let msg = '';
+  if (itemId === 'notebook') {
+    for (const k of STAT_KEYS[p.role]) { p.s[k] = Math.min(STAT_MAX, p.s[k] + 4); p.cap[k] = Math.max(p.cap[k], p.s[k]); }
+    const k = addRandomTrait(p, true);
+    msg = `${p.name} の全能力+4` + (k ? `、「${TRAITS[k].name}」を習得！` : '');
+  } else if (itemId === 'fix') {
+    const k = removeBadTrait(p);
+    if (!k) return { ok: false, msg: '悪い特殊能力がありません' };
+    msg = `${p.name} の「${TRAITS[k].name}」を消した！`;
+  } else if (itemId === 'polish') {
+    if (p.worn) return { ok: false, msg: 'ボロボロの選手には効果がありません' };
+    p.tsuya = 100; p.cond = 2; msg = `${p.name} はピカピカ＆絶好調になった！`;
+  }
+  meta.stars -= item.cost; run.usedItems++;
+  return { ok: true, msg };
+}
+
+// ---------- イベント ----------
+// 各イベント: { rarity: 'normal'|'rare'|'gold', w: 重み, make(run) -> {title,text, effect?, choices?} }
+// effect/choicesのapply は run を変更して結果メッセージを返す
+const EVENTS = [
+  {
+    rarity: 'normal', w: 10, make: run => {
+      const p = pick(run.players.filter(x => !x.worn)); if (!p) return null;
+      const k = pick(STAT_KEYS[p.role]);
+      return { title: '自主練習', text: `${p.icon}${p.name} が練習後も残って${STAT_LABEL[k]}を磨いていた。`, apply: () => { p.s[k] = Math.min(p.cap[k], p.s[k] + 3); return `${p.name} の${STAT_LABEL[k]}が上がった！`; } };
+    }
+  },
+  {
+    rarity: 'normal', w: 8, make: run => ({
+      title: 'OBの差し入れ', text: '卒業生が差し入れを持ってきてくれた。', apply: () => { run.P += 30; return 'Pを30手に入れた！'; }
+    })
+  },
+  {
+    rarity: 'normal', w: 6, make: run => ({
+      title: '雨の日', text: '雨でグラウンドが使えない。部室でゆっくり過ごした。', apply: () => { run.players.forEach(p => p.cond = clamp(p.cond + (chance(0.5) ? 1 : 0), -2, 2)); return 'みんな少しリフレッシュした。'; }
+    })
+  },
+  {
+    rarity: 'normal', w: 6, make: run => {
+      const ps = shuffle(run.players).slice(0, 2); if (ps.length < 2) return null;
+      return { title: 'ケンカ', text: `${ps[0].name} と ${ps[1].name} がどっちが長持ちするかで言い争いになった。`, apply: () => { ps.forEach(p => p.cond = clamp(p.cond - 1, -2, 2)); return '2人とも調子が下がった……'; } };
+    }
+  },
+  {
+    rarity: 'normal', w: 6, make: run => {
+      const p = pick(run.players);
+      return {
+        title: '居残り特訓の誘い', text: `${p.icon}${p.name}「もっと練習したいです！」`, choices: [
+          { label: '付き合う（能力↑ ツヤ↓）', apply: () => { for (const k of STAT_KEYS[p.role]) p.s[k] = Math.min(p.cap[k], p.s[k] + 1.5); p.tsuya = Math.max(1, p.tsuya - 10); return `${p.name} の全能力が少し上がった。ツヤが少し減った。`; } },
+          { label: '休ませる（調子↑）', apply: () => { p.cond = clamp(p.cond + 1, -2, 2); return `${p.name} の調子が上がった。`; } },
+        ]
+      };
+    }
+  },
+  {
+    rarity: 'normal', w: 5, make: run => {
+      const p = pick(run.players.filter(x => !x.worn)); if (!p) return null;
+      return { title: 'ちょっとしたケガ', text: `${p.icon}${p.name} が練習中に角をぶつけてしまった。`, apply: () => { p.cond = -2; p.tsuya = Math.max(1, p.tsuya - 8); return `${p.name} は絶不調になった……`; } };
+    }
+  },
+  {
+    rarity: 'normal', w: 5, make: run => ({
+      title: '大掃除', text: '部室を大掃除した。みんなホコリが取れてスッキリ！', apply: () => { run.players.forEach(p => { if (!p.worn) p.tsuya = Math.min(100, p.tsuya + 8); }); return '全員のツヤが少し回復した。'; }
+    })
+  },
+  {
+    rarity: 'normal', w: 5, make: run => {
+      const p = pick(run.players);
+      return { title: '悪いクセ', text: `${p.icon}${p.name} のフォームが崩れてきている気がする……`, apply: () => { const k = chance(0.6) ? addRandomTrait(p, false) : null; return k ? `${p.name} は「${TRAITS[k].name}」になってしまった……` : 'なんとか持ち直したようだ。'; } };
+    }
+  },
+  {
+    rarity: 'normal', w: 6, make: run => ({
+      title: '練習試合', text: '近くの高校から練習試合の申し込みがあった。', choices: [
+        { label: '受ける', apply: () => { const win = chance(clamp(teamPower(run) / 3000, 0.2, 0.85)); if (win) { run.P += 40; run.pop = Math.min(100, run.pop + 2); run.players.forEach(p => { if (!p.worn) { const k = pick(STAT_KEYS[p.role]); p.s[k] = Math.min(p.cap[k], p.s[k] + 1); } }); return '勝利！ Pを40獲得、人気と能力が少し上がった！'; } run.players.forEach(p => p.cond = clamp(p.cond - (chance(0.4) ? 1 : 0), -2, 2)); return '負けてしまった……調子を落とした選手がいる。'; } },
+        { label: '断る', apply: () => '今週は練習に集中することにした。' },
+      ]
+    })
+  },
+  {
+    rarity: 'rare', w: 4, make: run => {
+      const p = pick(run.players.filter(x => !x.worn)); if (!p) return null;
+      return { title: 'ひらめき', text: `${p.icon}${p.name} が何かをつかんだようだ！`, apply: () => { const k = addRandomTrait(p, true); return k ? `${p.name} は「${TRAITS[k].name}」を習得した！` : `${p.name} の調子が上がった！`; } };
+    }
+  },
+  {
+    rarity: 'rare', w: 4, make: run => {
+      const p = run.players.find(x => x.traits.some(k => !TRAITS[k].good)); if (!p) return null;
+      return { title: 'スランプ脱出', text: `${p.icon}${p.name} が悩みを乗り越えた！`, apply: () => { const k = removeBadTrait(p); return `${p.name} の「${TRAITS[k].name}」が消えた！`; } };
+    }
+  },
+  {
+    rarity: 'rare', w: 4, make: run => ({
+      title: '文房具店のセール', text: '駅前の文房具店でメンテナンス用品のセールをやっている。', choices: [
+        { label: '50Pで買う（全員ツヤ+20）', apply: () => { if (run.P < 50) return 'Pが足りなかった……'; run.P -= 50; run.players.forEach(p => { if (!p.worn) p.tsuya = Math.min(100, p.tsuya + 20); }); return '全員のツヤが回復した！'; } },
+        { label: '買わない', apply: () => '今回は見送った。' },
+      ]
+    })
+  },
+  {
+    rarity: 'rare', w: 3, make: run => ({
+      title: '新聞の取材', text: '地元の新聞が野球部を取材しに来た！', apply: () => { run.pop = Math.min(100, run.pop + 8); return '人気が8上がった！ 有望な新入生が来やすくなる。'; }
+    })
+  },
+  {
+    rarity: 'rare', w: 3, make: run => {
+      const p = pick(run.players);
+      return {
+        title: '消えた選手', text: `${p.icon}${p.name} が筆箱の奥に落ちて行方不明に！`, choices: [
+          { label: '30Pかけて大捜索', apply: () => { if (run.P < 30) { for (const k of STAT_KEYS[p.role]) p.s[k] = Math.max(5, p.s[k] - 3); return 'Pが足りず捜索できなかった。見つかったが、能力が下がってしまった……'; } run.P -= 30; return `無事に${p.name}を見つけた！`; } },
+          { label: '自力で戻るのを待つ', apply: () => { if (chance(0.5)) return `${p.name} は自力で戻ってきた！`; for (const k of STAT_KEYS[p.role]) p.s[k] = Math.max(5, p.s[k] - 3); return `${p.name} は戻ってきたが、能力が下がってしまった……`; } },
+        ]
+      };
+    }
+  },
+  {
+    rarity: 'gold', w: 1.5, make: run => {
+      const p = pick(run.players.filter(x => !x.worn && x.awake === 0)); if (!p) return null;
+      return { title: '覚醒の予感', text: `${p.icon}${p.name} の芯が光り輝いている……！`, apply: () => { p.awake = 4; p.awakeCount++; return `${p.name} が覚醒した！ 4週間、急成長する！`; } };
+    }
+  },
+  {
+    rarity: 'gold', w: 1.2, make: run => ({
+      title: '伝説のOB来校', text: 'かつて全国を制した伝説のOBが指導に来てくれた！', apply: () => { run.players.forEach(p => { if (p.worn) return; for (const k of STAT_KEYS[p.role]) p.s[k] = Math.min(p.cap[k], p.s[k] + 2); }); return '全員の全能力が上がった！'; }
+    })
+  },
+  {
+    rarity: 'gold', w: 1, make: run => {
+      const p = pick(run.players.filter(x => !x.worn)); if (!p) return null;
+      return { title: '限界の先へ', text: `${p.icon}${p.name} が壁を越えた！`, apply: () => { for (const k of STAT_KEYS[p.role]) p.cap[k] = Math.min(STAT_MAX, p.cap[k] + 4); return `${p.name} の全能力の限界が+4された！`; } };
+    }
+  },
+];
+
+function rollEvent(run) {
+  if (!chance(0.75)) return null;
+  const luck = 1 + run.pop / 200;
+  const weighted = EVENTS.map(e => ({ e, w: e.w * (e.rarity === 'normal' ? 1 : luck) }));
+  for (let tries = 0; tries < 5; tries++) {
+    let r = Math.random() * weighted.reduce((a, x) => a + x.w, 0);
+    for (const x of weighted) {
+      r -= x.w;
+      if (r <= 0) { const ev = x.e.make(run); if (ev) { ev.rarity = x.e.rarity; return ev; } break; }
+    }
+  }
+  return null;
+}
+
+// ---------- 試合シミュレーション ----------
+function buildMyTeam(run) {
+  const { starters, pitchers } = lineup(run);
+  const bat = starters.map(p => ({
+    name: p.name, icon: p.icon,
+    meet: effStat(run, p, 'meet'), power: effStat(run, p, 'power'), speed: effStat(run, p, 'speed'), field: effStat(run, p, 'field'),
+    traits: p.traits,
+  }));
+  while (bat.length < 8) bat.push({ name: '助っ人', icon: '👤', meet: 20, power: 20, speed: 20, field: 20, traits: [] });
+  const pit = pitchers.map(p => ({
+    name: p.name, icon: p.icon,
+    velo: effStat(run, p, 'velo'), ctrl: effStat(run, p, 'ctrl'), stam: effStat(run, p, 'stam'), brk: effStat(run, p, 'brk'),
+    traits: p.traits,
+  }));
+  if (!pit.length) {
+    // 投手がいない場合は野手が緊急登板（能力は大きく下がる）
+    const f = bat.slice().sort((a, b) => b.field - a.field)[0];
+    pit.push({ name: f.name + '(緊急登板)', icon: f.icon, velo: f.power * 0.6, ctrl: f.field * 0.5, stam: f.speed * 0.6, brk: 15, traits: [] });
+  }
+  // 打順: 出塁型を上位、長打型を3〜5番に
+  bat.sort((a, b) => (b.meet + b.power) - (a.meet + a.power));
+  const order = [bat[3], bat[1], bat[0], bat[2], bat[4], bat[5], bat[6], bat[7]];
+  order.push({ name: pit[0].name, icon: pit[0].icon, meet: 22, power: 22, speed: 25, field: 30, traits: [], isPitcher: true });
+  const spirit = run.players.reduce((a, p) => a + p.spirit, 0) / Math.max(1, run.players.length);
+  return { name: 'わが校', mine: true, order, pitchers: pit, spirit };
+}
+
+function buildRivalTeam(name, level) {
+  const order = [];
+  for (let i = 0; i < 8; i++) {
+    const v = () => clamp(level + rnd(-12, 12), 10, 110);
+    const traits = [];
+    if (chance(0.15 + level / 400)) traits.push(pick(['chance', 'slugger', 'speedster', 'eye', 'clutch']));
+    if (chance(0.12)) traits.push(pick(['k_man', 'error', 'chance_bad']));
+    order.push({ name: `${i + 1}番`, icon: '🧢', meet: v(), power: v(), speed: v(), field: v(), traits });
+  }
+  const pv = () => clamp(level + rnd(-6, 10), 10, 115);
+  const pitchers = [
+    { name: 'エース', icon: '🧢', velo: pv(), ctrl: pv(), stam: pv(), brk: pv(), traits: chance(0.3) ? [pick(['heavy', 'kshot', 'pinch_p'])] : [] },
+    { name: '2番手', icon: '🧢', velo: pv() - 8, ctrl: pv() - 8, stam: pv() - 8, brk: pv() - 8, traits: [] },
+  ];
+  order.push({ name: '投手', icon: '🧢', meet: 22, power: 22, speed: 25, field: 30, traits: [] });
+  return { name, mine: false, order, pitchers, spirit: 40 + level / 3 };
+}
+
+function simulateGame(home, away) {
+  // home は後攻
+  const teams = [away, home];
+  const state = teams.map(t => ({ bi: 0, pi: 0, bf: 0, runs: 0, hits: 0, line: [] }));
+  const log = [];
+  const def = t => {
+    const avg = t.order.reduce((a, b) => a + b.field, 0) / t.order.length;
+    const wall = t.order.filter(b => b.traits.includes('wall')).length * 3;
+    const err = t.order.filter(b => b.traits.includes('error')).length * 3;
+    return avg + wall - err;
+  };
+  const defs = teams.map(def);
+
+  function pitcherOf(side) {
+    // side: 守備側のインデックス
+    const st = state[side], t = teams[side];
+    let p = t.pitchers[st.pi];
+    const fatigue = (bf) => clamp(1 - Math.max(0, bf - p.stam * 0.32 * (p.traits.includes('iron') ? 1.25 : 1)) * 0.012, 0.6, 1);
+    if (fatigue(st.bf) < 0.82 && st.pi < t.pitchers.length - 1) {
+      st.pi++; st.bf = 0; p = t.pitchers[st.pi];
+      log.push({ type: 'change', text: `${t.name} は投手交代、${p.icon}${p.name} がマウンドへ。` });
+    }
+    return { p, f: fatigue(st.bf) };
+  }
+
+  function plateAppearance(batSide, inning, bases, outs) {
+    const ds = 1 - batSide;
+    const bt = teams[batSide], st = state[batSide];
+    const b = bt.order[st.bi % bt.order.length];
+    st.bi++;
+    const { p, f } = pitcherOf(ds);
+    state[ds].bf++;
+    const risp = bases[1] || bases[2];
+    let meet = b.meet, power = b.power;
+    if (risp && b.traits.includes('chance')) meet += 10;
+    if (risp && b.traits.includes('chance_bad')) meet -= 10;
+    if (inning >= 7 && b.traits.includes('clutch')) { meet += 8; power += 8; }
+    // 粘り: 終盤ビハインドでチームスピリットが効く
+    const diff = state[batSide].runs - state[ds].runs;
+    if (inning >= 7 && diff < 0) meet += bt.spirit / 12;
+    let pEff = (p.velo * 0.35 + p.ctrl * 0.3 + p.brk * 0.35) * f;
+    if (risp && p.traits.includes('pinch_p')) pEff += 8;
+
+    let kP = 0.19 + (pEff - meet) * 0.0045;
+    if (p.traits.includes('kshot')) kP += 0.05;
+    if (p.traits.includes('nobi')) kP += 0.03;
+    if (b.traits.includes('k_man')) kP += 0.06;
+    if (b.traits.includes('eye')) kP -= 0.03;
+    kP = clamp(kP, 0.04, 0.45);
+    let bbP = 0.075 + (50 - p.ctrl * f) * 0.0018;
+    if (p.traits.includes('wild')) bbP += 0.04;
+    if (b.traits.includes('eye')) bbP += 0.03;
+    if (b.traits.includes('leadoff') && bases.every(x => !x) && outs === 0) bbP += 0.03;
+    bbP = clamp(bbP, 0.02, 0.2);
+    const r = Math.random();
+    if (r < kP) return { b, res: 'K' };
+    if (r < kP + bbP) return { b, res: 'BB' };
+    let hitP = 0.31 + (meet - pEff) * 0.0045 - (defs[ds] - 50) * 0.0022;
+    if (b.traits.includes('speedster')) hitP += 0.02;
+    if (b.traits.includes('leadoff') && bases.every(x => !x) && outs === 0) hitP += 0.03;
+    hitP = clamp(hitP, 0.12, 0.55);
+    if (Math.random() > hitP) return { b, res: 'OUT' };
+    let hrP = 0.045 + (power - 50) * 0.0035 - (p.velo * f - 50) * 0.0008;
+    if (b.traits.includes('slugger')) hrP += 0.05;
+    if (p.traits.includes('heavy')) hrP -= 0.03;
+    if (p.traits.includes('gopher')) hrP += 0.05;
+    hrP = clamp(hrP, 0.01, 0.4);
+    const triP = clamp(0.02 + (b.speed - 50) * 0.001, 0.005, 0.08);
+    const dblP = clamp(0.17 + (power - 50) * 0.0015, 0.08, 0.3);
+    const h = Math.random();
+    if (h < hrP) return { b, res: 'HR' };
+    if (h < hrP + triP) return { b, res: '3B' };
+    if (h < hrP + triP + dblP) return { b, res: '2B' };
+    return { b, res: '1B' };
+  }
+
+  const MAX_INN = 12;
+  let inning = 1;
+  for (; inning <= MAX_INN; inning++) {
+    for (let side = 0; side < 2; side++) {
+      // 9回以降、後攻がリードしていたら裏は不要
+      if (side === 1 && inning >= 9 && state[1].runs > state[0].runs) { state[1].line.push('x'); continue; }
+      let outs = 0, bases = [null, null, null], runs = 0;
+      const half = side === 0 ? '表' : '裏';
+      while (outs < 3) {
+        const { b, res } = plateAppearance(side, inning, bases, outs);
+        const before = runs;
+        const sp = b.speed + (b.traits.includes('speedster') ? 15 : 0);
+        if (res === 'K') { outs++; }
+        else if (res === 'OUT') {
+          if (bases[2] && outs < 2 && chance(0.35)) { runs++; bases[2] = null; outs++; }
+          else if (bases[0] && outs < 2 && chance(0.14 - (sp - 50) * 0.002)) { outs += 2; bases[0] = null; }
+          else { outs++; if (outs < 3 && bases[1] && !bases[2] && chance(0.3)) { bases[2] = bases[1]; bases[1] = null; } }
+        }
+        else if (res === 'BB') {
+          if (bases[0]) { if (bases[1]) { if (bases[2]) runs++; bases[2] = bases[1]; } bases[1] = bases[0]; }
+          bases[0] = b;
+        }
+        else if (res === '1B') {
+          if (bases[2]) { runs++; bases[2] = null; }
+          if (bases[1]) { if (chance(0.55 + (bases[1].speed - 50) * 0.006)) runs++; else bases[2] = bases[1]; bases[1] = null; }
+          if (bases[0]) { if (!bases[2] && chance(0.25)) bases[2] = bases[0]; else bases[1] = bases[0]; }
+          bases[0] = b;
+        }
+        else if (res === '2B') {
+          if (bases[2]) runs++; if (bases[1]) runs++;
+          bases[2] = null; bases[1] = null;
+          if (bases[0]) { if (chance(0.4 + (bases[0].speed - 50) * 0.006)) runs++; else bases[2] = bases[0]; bases[0] = null; }
+          bases[1] = b;
+        }
+        else if (res === '3B') { runs += bases.filter(Boolean).length; bases = [null, null, b]; }
+        else if (res === 'HR') { runs += bases.filter(Boolean).length + 1; bases = [null, null, null]; }
+        if (res !== 'K' && res !== 'OUT' && res !== 'BB') state[side].hits++;
+        const scored = runs - before;
+        const t = teams[side];
+        if (res === 'HR') log.push({ type: 'hr', mine: t.mine, text: `${inning}回${half} ${t.name}・${b.icon}${b.name} の${scored >= 4 ? '満塁' : scored > 1 ? scored + 'ラン' : 'ソロ'}ホームラン！` });
+        else if (scored > 0) {
+          const how = { '1B': 'タイムリーヒット', '2B': 'タイムリーツーベース', '3B': 'タイムリースリーベース', 'BB': '押し出し四球', 'OUT': '犠牲フライ' }[res];
+          log.push({ type: 'run', mine: t.mine, text: `${inning}回${half} ${t.name}・${b.icon}${b.name} の${how}で${scored}点！` });
+        }
+        // サヨナラ
+        if (side === 1 && inning >= 9 && state[1].runs + runs > state[0].runs) {
+          log.push({ type: 'walkoff', mine: teams[1].mine, text: `サヨナラ！ ${teams[1].name} の勝利！` });
+          break;
+        }
+      }
+      state[side].runs += runs;
+      state[side].line.push(runs);
+    }
+    if (inning >= 9 && state[0].runs !== state[1].runs) break;
+  }
+  let winner;
+  if (state[0].runs === state[1].runs) {
+    // 延長でも決着がつかない場合はチームスピリットで抽選
+    const pHome = home.spirit / (home.spirit + away.spirit);
+    winner = chance(pHome) ? 1 : 0;
+    log.push({ type: 'tie', text: `延長${MAX_INN}回でも決着つかず……抽選の結果、${teams[winner].name} が勝ち上がり！` });
+  } else winner = state[1].runs > state[0].runs ? 1 : 0;
+  return {
+    away: { name: away.name, line: state[0].line, runs: state[0].runs, hits: state[0].hits, mine: away.mine },
+    home: { name: home.name, line: state[1].line, runs: state[1].runs, hits: state[1].hits, mine: home.mine },
+    winnerMine: teams[winner].mine, log,
+  };
+}
+
+// ---------- 大会 ----------
+function rivalLevel(run, tIndex, round) {
+  const school = SCHOOL_TYPES.find(s => s.id === run.school);
+  let lv = 35 + tIndex * 8 + round * 4.5;
+  if (school.id === 'weak') lv += 2;
+  if (school.id === 'strong') lv += 3;
+  return lv;
+}
+function startTournament(run) {
+  const t = TOURNAMENTS[run.tIndex];
+  const names = shuffle(RIVAL_SCHOOLS).slice(0, 4);
+  names.push(run.tIndex === TOURNAMENTS.length - 1 || chance(0.5) ? CHAMPION_SCHOOL : pick(RIVAL_SCHOOLS));
+  run.tour = { name: t.name, round: 0, opponents: names, games: [], over: false, won: false };
+  run.phase = 'tournament';
+}
+function playTournamentGame(run) {
+  const tour = run.tour;
+  const lv = rivalLevel(run, run.tIndex, tour.round) + (tour.opponents[tour.round] === CHAMPION_SCHOOL ? 5 : 0);
+  const mine = buildMyTeam(run);
+  const rival = buildRivalTeam(tour.opponents[tour.round], lv);
+  const mineHome = chance(0.5);
+  const g = mineHome ? simulateGame(mine, rival) : simulateGame(rival, mine);
+  g.round = ROUND_NAMES[tour.round];
+  g.rivalLevel = Math.round(lv);
+  tour.games.push(g);
+  if (g.winnerMine) {
+    run.gameWins++; run.P += 25 + tour.round * 10; run.pop = Math.min(100, run.pop + 2);
+    tour.round++;
+    if (tour.round >= ROUND_NAMES.length) { tour.over = true; tour.won = true; run.titles++; run.P += 150; run.pop = Math.min(100, run.pop + 10); }
+  } else {
+    tour.over = true; run.pop = Math.max(0, run.pop - 3);
+  }
+  // 試合で調子が動く
+  run.players.forEach(p => { if (chance(0.2)) p.cond = clamp(p.cond + (g.winnerMine ? 1 : -1), -2, 2); });
+  return g;
+}
+function finishTournament(run) {
+  const tour = run.tour;
+  run.results.push({ name: tour.name, result: tour.won ? '優勝' : `${ROUND_NAMES[tour.round]}敗退` });
+  run.tIndex++;
+  run.tour = null;
+  run.phase = 'week';
+}
+
+// ---------- 週の進行 ----------
+// 戻り値: 次に起きること { kind: 'tournament' | 'graduation' | 'recruit' | 'final' | 'none', data }
+function advanceWeek(run, meta) {
+  const t = TOURNAMENTS[run.tIndex];
+  // 大会が終わった直後の処理
+  run.week++;
+  if (run.year === 3 && run.tIndex >= TOURNAMENTS.length) return { kind: 'final' };
+  if (run.week > WEEKS_PER_YEAR) {
+    run.year++; run.week = 1;
+    run.players.forEach(p => p.grade++);
+    startRecruit(run, meta);
+    return { kind: 'recruit' };
+  }
+  if (t && t.year === run.year && t.week === run.week) {
+    startTournament(run);
+    return { kind: 'tournament' };
+  }
+  return { kind: 'none' };
+}
+// 夏の大会の後に3年生が引退
+function graduate(run) {
+  const leaving = run.players.filter(p => p.grade >= 3);
+  run.players = run.players.filter(p => p.grade < 3);
+  // 引退した選手も周回の最後にドラフト登録できるよう記録しておく
+  run.alumni = (run.alumni || []).concat(leaving);
+  return leaving;
+}
+
+// ---------- ドラフト登録（周回をまたいだ引き継ぎ） ----------
+const draftSlots = rank => ({ S: 3, A: 2 }[rank] || 1);
+// 登録候補: 最後のチーム＋途中で引退した選手（同じ選手は能力の高い方）
+function draftCandidates(run) {
+  const best = {};
+  for (const p of run.players.concat(run.alumni || [])) {
+    if (!best[p.tid] || overall(p) > overall(best[p.tid])) best[p.tid] = p;
+  }
+  return Object.values(best).sort((a, b) => overall(b) - overall(a));
+}
+function registerDraft(meta, p) {
+  const old = meta.draft[p.tid];
+  meta.draft[p.tid] = { traits: p.traits.slice(), gen: (old ? old.gen : 0) + 1, ovr: Math.round(overall(p)), run: meta.runs };
+  saveMeta(meta);
+  return meta.draft[p.tid];
+}
+
+// ---------- 最終評価 ----------
+function finalScore(run) {
+  const tp = teamPower(run);
+  const best = run.players.slice().sort((a, b) => overall(b) - overall(a))[0];
+  const bo = best ? overall(best) : 0;
+  let draft = 0, draftText = '指名なし';
+  if (bo >= 88) { draft = 1500; draftText = 'ドラフト1位指名！'; }
+  else if (bo >= 80) { draft = 1000; draftText = 'ドラフト上位指名！'; }
+  else if (bo >= 72) { draft = 500; draftText = 'ドラフト下位指名'; }
+  else if (bo >= 65) { draft = 200; draftText = '育成指名'; }
+  const parts = [
+    { label: `優勝 ${run.titles}回`, v: run.titles * 1000 },
+    { label: `大会通算 ${run.gameWins}勝`, v: run.gameWins * 40 },
+    { label: `最終チーム力 ${tp}`, v: tp },
+    { label: best ? `${best.icon}${best.name}：${draftText}` : draftText, v: draft },
+  ];
+  const total = parts.reduce((a, x) => a + x.v, 0);
+  const rank = total >= 9000 ? 'S' : total >= 7000 ? 'A' : total >= 5000 ? 'B' : total >= 3500 ? 'C' : 'D';
+  const school = SCHOOL_TYPES.find(s => s.id === run.school);
+  const baseStars = { S: 200, A: 130, B: 90, C: 60, D: 40 }[rank];
+  const stars = Math.round(baseStars * school.starMult);
+  return { parts, total, rank, stars, teamPower: tp };
+}
+function completeRun(run, meta) {
+  const fs = finalScore(run);
+  const before = meta.runs;
+  meta.runs++;
+  meta.stars += fs.stars;
+  const isBest = fs.total > meta.best;
+  if (isBest) meta.best = fs.total;
+  meta.history.unshift({ no: meta.runs, school: run.school, total: fs.total, rank: fs.rank, titles: run.titles, date: new Date().toISOString().slice(0, 10) });
+  meta.history = meta.history.slice(0, 50);
+  activeCompats(run).forEach(c => { meta.compats[compatKey(c)] = true; });
+  const unlocks = UNLOCK_MESSAGES.filter(u => u.runs > before && u.runs <= meta.runs).map(u => u.text);
+  // ドラフト登録待ち（登録が終わるまでメタに保持し、途中でブラウザを閉じても失われないようにする）
+  meta.pendingDraft = { slots: draftSlots(fs.rank), rank: fs.rank, cands: draftCandidates(run).slice(0, 12), chosen: [] };
+  saveMeta(meta);
+  clearRun();
+  return Object.assign(fs, { isBest, unlocks });
+}
+
+// Node でのテスト用
+if (typeof module !== 'undefined') {
+  module.exports = { newRun, applyPractice, endOfWeek, rollEvent, advanceWeek, graduate, startTournament, playTournamentGame, finishTournament, finishRecruit, recruitValid, teamPower, overall, finalScore, completeRun, defaultMeta, simulateGame, buildMyTeam, buildRivalTeam, doScout };
+}
