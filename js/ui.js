@@ -95,7 +95,8 @@ function showHowto() {
   <h3>📅 1週間の流れ</h3>
   <p>練習メニューを選ぶ →（ミニゲーム）→ ランダムイベント → 次の週へ。<br>3年間で大会が5回あります。最後の夏が終わると最終スコアが決まります。</p>
   <h3>⚾ 練習ミニゲーム</h3>
-  <p>流れてくるボールが黄色いゾーンに入ったらタップ！ 連続成功（Chain）が多いほど成長が大きくなります。3ステップ目は止まったり戻ったりする「魔球」が来ます。</p>
+  <p>練習は毎週3球だけ。流れてくるボールが黄色いゾーンに入ったらタップ！ 3球目は止まったり戻ったりする「魔球」が来ます。</p>
+  <p><b>3球とも成功するとChainが次の週へつながり</b>、週を重ねるほど成長ボーナスが大きくなります（Chain1ごとに+2.5%、Chain60で最大×2.5）。1球でもミスするとChainは0に戻ります（その週はミス直前のChainで成長）。休養の週はChainが途切れません。</p>
   <h3>📈 育成のポイント</h3>
   <ul>
     <li><b>限界</b>：能力には上限（赤い線）があります。Pを使って「限界突破」できます。</li>
@@ -194,7 +195,7 @@ function renderRecruit() {
 function topbar() {
   return `<div class="topbar">
     <div class="row"><span class="when">${run.runNo}周目｜${run.year}年目 第${run.week}週</span><span class="spacer"></span><button class="small ghost" data-act="menu">☰</button></div>
-    <div class="chips"><span class="chip p">💰 ${fmt(run.P)}P</span><span class="chip">📣 人気 ${run.pop}</span><span class="chip star">⭐ ${meta.stars}</span><span class="chip">🏆 ${run.titles}</span></div>
+    <div class="chips"><span class="chip p">💰 ${fmt(run.P)}P</span><span class="chip">📣 人気 ${run.pop}</span><span class="chip star">⭐ ${meta.stars}</span><span class="chip">🏆 ${run.titles}</span><span class="chip">🔗 Chain ${run.chain || 0}</span></div>
   </div>`;
 }
 function nextEventInfo() {
@@ -308,12 +309,15 @@ async function doPractice(id) {
   if (busy) return; busy = true;
   try {
     const pr = PRACTICES.find(x => x.id === id);
-    let chainN = 0;
+    // 休養の週はミニゲームなし（Chainは途切れずそのまま）
+    let ch = { prev: run.chain || 0, peak: run.chain || 0, hits: 0, broken: false };
     if (id !== 'rest') {
       const coach = coachOf(run);
-      chainN = meta.settings.autoPractice ? autoChain(coach.diff) : await runMinigame(coach.diff, pr);
+      const r = meta.settings.autoPractice ? autoAttempt(coach.diff) : await runMinigame(coach.diff, pr, run.chain || 0);
+      ch = resolveChain(run, r.hits, r.missed);
     }
-    const rep = applyPractice(run, meta, id, chainN);
+    const rep = applyPractice(run, meta, id, ch.peak);
+    rep.chainInfo = ch;
     await showPracticeReport(rep);
     const ev = rollEvent(run);
     if (ev) await showEvent(ev);
@@ -327,7 +331,6 @@ async function doPractice(id) {
     renderWeekIfActive();
   } finally { busy = false; }
 }
-const autoChain = diff => rint(3, 9) - (diff - 1);
 
 async function showPracticeReport(rep) {
   const pr = rep.practice;
@@ -340,7 +343,10 @@ async function showPracticeReport(rep) {
   }).join('');
   const brks = [...new Set(rep.breaks)].map(uid => findP(uid)).filter(Boolean);
   await modal(`<h2>${pr.icon} ${pr.name}</h2>
-    <p><b>Chain ${rep.chain}</b> → 成長ボーナス ×${(1 + rep.chain * 0.04).toFixed(2)}</p>
+    <p><b>🔗 Chain ${rep.chain}</b> → 成長ボーナス ×${chainMultiplier(rep.chain).toFixed(2)}</p>
+    ${rep.chainInfo.broken
+      ? `<p style="color:var(--red)">${rep.chainInfo.hits + 1}球目でミス……Chainが途切れた！ 来週は0からやり直し。</p>`
+      : `<p style="color:var(--green)">3球すべて成功！ Chainは来週へつながる！</p>`}
     <h3>よく伸びた選手</h3>
     <ul>${top.map(g => { const p = findP(g.uid); return `<li>${p.icon}${p.name} +${g.total.toFixed(1)}</li>`; }).join('') || '<li>伸びた選手はいなかった……</li>'}</ul>
     ${brks.length ? `<p>💥 限界突破：${brks.map(p => p.icon + p.name).join('、')}</p>` : ''}
@@ -362,28 +368,29 @@ async function showEvent(ev) {
 }
 
 // ---------- 練習ミニゲーム ----------
-function runMinigame(diff, pr) {
+// 1週3球。戻り値 { hits: 成功数, missed: ミスしたか }
+function runMinigame(diff, pr, startChain) {
   return new Promise(resolve => {
     const root = $('#game');
     const half = [0, 0.085, 0.068, 0.054][diff];
     const center = 0.78;
     const steps = [
-      { name: 'STEP 1', n: 8, kinds: ['normal'] },
-      { name: 'STEP 2', n: 8, kinds: ['fast', 'accel', 'normal'] },
-      { name: 'STEP 3 魔球', n: 8, kinds: ['stop', 'back', 'zigzag', 'accel', 'fast'] },
+      { name: 'STEP 1', kinds: ['normal'] },
+      { name: 'STEP 2', kinds: ['fast', 'accel', 'normal'] },
+      { name: 'STEP 3 魔球', kinds: ['stop', 'back', 'zigzag', 'accel', 'fast'] },
     ];
-    let si = 0, bi = 0, chainN = 0, ball = null, waiting = 0, done = false, raf = 0, fbTimer = 0;
+    let si = 0, hits = 0, ball = null, waiting = 0, done = false, raf = 0, fbTimer = 0;
     root.innerHTML = `
       <div class="mg-top"><span>${pr.icon} ${pr.name}</span><span id="mg-count"></span></div>
-      <div class="mg-chain"><span id="mg-chain">0</span> <small>Chain</small></div>
+      <div class="mg-chain"><span id="mg-chain">${startChain}</span> <small>Chain</small></div>
       <div class="mg-step" id="mg-step"></div>
       <div class="lane" id="mg-lane">
         <div class="zone" style="left:${(center - half) * 100}%;width:${half * 200}%"><div class="core" style="left:35%;width:30%"></div></div>
         <div class="ball hidden" id="mg-ball">⚾</div>
       </div>
       <div class="mg-feedback" id="mg-fb"></div>
-      <div class="mg-hint">ボールが黄色いゾーンに入ったらタップ！（PCはスペースキーでもOK）<br>ミスしたらそこで終了</div>
-      <div class="mg-bottom"><button id="mg-skip">おまかせ（すぐ終わる）</button></div>`;
+      <div class="mg-hint">ボールが黄色いゾーンに入ったらタップ！（PCはスペースキーでもOK）<br>3球とも成功するとChainが来週へつながる。ミスすると0に戻る</div>
+      <div class="mg-bottom"><button id="mg-skip">おまかせ</button></div>`;
     root.classList.remove('hidden');
     const ballEl = $('#mg-ball'), fb = $('#mg-fb');
 
@@ -394,8 +401,8 @@ function runMinigame(diff, pr) {
       ball = { kind, T: kind === 'fast' ? baseT * 0.7 : baseT, t0: performance.now(), stopAt: rnd(0.45, 0.62), stopMs: rnd(250, 750), swung: false };
       ballEl.classList.remove('hidden');
       ballEl.textContent = si === 2 ? '🌀' : '⚾';
-      $('#mg-step').textContent = `${st.name}（${bi + 1}/${st.n}）`;
-      $('#mg-count').textContent = `${si * 8 + bi + 1} / 24`;
+      $('#mg-step').textContent = st.name;
+      $('#mg-count').textContent = `${si + 1} / ${steps.length}球`;
     }
     function posAt(b, now) {
       const t = now - b.t0, u = t / b.T;
@@ -420,26 +427,30 @@ function runMinigame(diff, pr) {
       fb.textContent = text; fb.className = 'mg-feedback ' + cls;
       clearTimeout(fbTimer); fbTimer = setTimeout(() => { fb.textContent = ''; }, 600);
     }
-    function finish() {
+    function finish(missed) {
       if (done) return; done = true;
       cancelAnimationFrame(raf);
       document.removeEventListener('keydown', onKey);
-      setTimeout(() => { root.classList.add('hidden'); root.innerHTML = ''; resolve(chainN); }, 700);
+      setTimeout(() => { root.classList.add('hidden'); root.innerHTML = ''; resolve({ hits, missed }); }, missed ? 1100 : 900);
     }
-    function miss(text) { feedback(text, 'bad'); ball = null; ballEl.classList.add('hidden'); finish(); }
+    function miss(text) {
+      feedback(text, 'bad'); ball = null; ballEl.classList.add('hidden');
+      $('#mg-step').textContent = 'Chain が途切れた……';
+      finish(true);
+    }
     function nextBall() {
       ball = null; ballEl.classList.add('hidden');
-      bi++;
-      if (bi >= steps[si].n) { si++; bi = 0; if (si >= steps.length) { feedback('パーフェクト！', 'perfect'); return finish(); } feedback(steps[si].name + '！', 'perfect'); }
-      waiting = performance.now() + 420;
+      si++;
+      if (si >= steps.length) { $('#mg-step').textContent = 'Chain 継続！ 来週へつながる'; return finish(false); }
+      waiting = performance.now() + 450;
     }
     function swing() {
       if (done || !ball) return;
       const x = posAt(ball, performance.now());
       const d = Math.abs(x - center);
       if (d <= half) {
-        chainN++;
-        $('#mg-chain').textContent = chainN;
+        hits++;
+        $('#mg-chain').textContent = startChain + hits;
         feedback(d <= half * 0.3 ? 'PERFECT!' : 'NICE!', d <= half * 0.3 ? 'perfect' : 'good');
         nextBall();
       } else miss(x < center ? 'はやい！' : 'おそい！');
@@ -458,8 +469,15 @@ function runMinigame(diff, pr) {
     document.addEventListener('keydown', onKey);
     // 画面のどこをタップしてもスイング（おまかせボタン以外）
     root.onpointerdown = e => { if (e.target.closest('#mg-skip')) return; e.preventDefault(); swing(); };
-    $('#mg-skip').onclick = e => { e.stopPropagation(); chainN = autoChain(diff); done = true; cancelAnimationFrame(raf); document.removeEventListener('keydown', onKey); root.classList.add('hidden'); root.innerHTML = ''; resolve(chainN); };
-    waiting = performance.now() + 700;
+    // おまかせ: まだ投げていない球を自動判定（すでにミスしていれば何もしない）
+    $('#mg-skip').onclick = e => {
+      e.stopPropagation(); if (done) return;
+      done = true; cancelAnimationFrame(raf); document.removeEventListener('keydown', onKey);
+      const auto = autoAttempt(diff, si);
+      root.classList.add('hidden'); root.innerHTML = '';
+      resolve({ hits: hits + auto.hits, missed: auto.missed });
+    };
+    waiting = performance.now() + 600;
     raf = requestAnimationFrame(loop);
   });
 }

@@ -223,12 +223,33 @@ function teamPower(run) {
 // ---------- 練習 ----------
 function coachOf(run) { return COACHES.find(c => c.id === run.coach); }
 
-// chain: ミニゲームの連続成功数(0〜24)
+// ---------- Chain（週をまたいで続く連続成功数） ----------
+// 毎週の練習は3球（STEP1〜3）。3球とも成功すればChainが次の週へ続き、1球でもミスすると0に戻る。
+const BALLS_PER_WEEK = 3;
+const chainMultiplier = c => 1 + Math.min(c, 60) * 0.025; // Chain60で最大×2.5
+// hits: 今週成功した球数, missed: ミスしたか
+function resolveChain(run, hits, missed) {
+  const prev = run.chain || 0;
+  const peak = prev + hits;          // 今週の成長にはミス直前までのChainを使う
+  run.maxChain = Math.max(run.maxChain || 0, peak);
+  run.chain = missed ? 0 : peak;
+  return { prev, peak, hits, broken: missed };
+}
+// おまかせ練習: 1球ごとの成功率（監督の練習難易度で下がる）
+// from: 何球目から判定するか（0〜2）
+function autoAttempt(diff, from = 0) {
+  const rates = [0.95, 0.88, 0.72].slice(from).map(r => r - (diff - 1) * 0.05);
+  let hits = 0;
+  for (const r of rates) { if (!chance(r)) return { hits, missed: true }; hits++; }
+  return { hits, missed: false };
+}
+
+// chainN: 今週の練習に使うChain数
 function applyPractice(run, meta, practiceId, chainN) {
   const pr = PRACTICES.find(x => x.id === practiceId);
   const coach = coachOf(run);
   const report = { practice: pr, chain: chainN, gains: [], traits: [], breaks: [] };
-  const chainMul = 1 + chainN * 0.04;
+  const chainMul = chainMultiplier(chainN);
   const moodGuard = run.players.some(p => p.traits.includes('mood'));
   const moodBad = run.players.some(p => p.traits.includes('mood_bad'));
 
