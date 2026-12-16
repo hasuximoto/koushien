@@ -689,13 +689,16 @@ function runMinigame(pr, startChain) {
       if (si >= steps.length) { $('#mg-step').textContent = 'Chain 継続！ 来週へつながる'; return finish(); }
       waiting = performance.now() + 450;
     }
+    // ボールの半径（レーン幅に対する割合）。判定は見た目どおり「ボールがゾーンに重なっているか」で行う
+    const ballR = () => (ballEl.offsetWidth / 2) / Math.max(1, $('#mg-lane').clientWidth);
     function swing() {
       if (done || !ball) return;
       if (ball.isBall) return record('M', 'ボール球！', 'bad');
       const x = posAt(ball, performance.now());
       const d = Math.abs(x - center);
+      // PERFECT: ボールの中心がゾーン中央の濃い部分 / GOOD: ボールの一部でもゾーンに重なっている
       if (d <= half * core) record('P', 'PERFECT!', 'perfect');
-      else if (d <= half) record('G', 'GOOD!', 'good');
+      else if (d <= half + ballR()) record('G', 'GOOD!', 'good');
       else record('M', x < center ? 'はやい！' : 'おそい！', 'bad');
     }
     function loop(now) {
@@ -704,7 +707,8 @@ function runMinigame(pr, startChain) {
       if (ball) {
         const x = posAt(ball, now);
         ballEl.style.left = (clamp(x, -0.05, 1.05) * 100) + '%';
-        const passed = x > center + half + 0.02 && (ball.kind !== 'back' || now - ball.t0 > ball.T * 0.85);
+        // ボール全体がゾーンの右端を抜けたら見逃し
+        const passed = x > center + half + ballR() && (ball.kind !== 'back' || now - ball.t0 > ball.T * 0.85);
         if (passed) { if (ball.isBall) record('P', '見逃しPERFECT!', 'perfect'); else record('M', '見逃し！', 'bad'); }
       }
       raf = requestAnimationFrame(loop);
