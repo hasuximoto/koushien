@@ -69,86 +69,59 @@ const POS_GROUP = { 捕: 'C', 一: 'IF', 二: 'IF', 三: 'IF', 遊: 'IF', 左: '
 // 守備の重要度（チームの守備力を計算するときの重み）
 const POS_WEIGHT = { 捕: 1.3, 一: 0.8, 二: 1.1, 三: 1.0, 遊: 1.25, 左: 0.85, 中: 1.15, 右: 0.9 };
 
-const PLAYER_TEMPLATES = PLAYER_TEMPLATES_RAW.map(r => ({
-  id: r[0], name: r[1], icon: r[2], role: r[3], pos: r[4], tier: r[5],
-  base: r[3] === 'F'
-    ? { meet: r[6], power: r[7], speed: r[8], field: r[9] }
-    : { velo: r[6], ctrl: r[7], stam: r[8], brk: r[9] },
-  grow: r[10], brk: r[11], wear: r[12], traits: r[13], unlock: r[14],
-  sub: SUB_STATS[r[0]] ? SUB_STATS[r[0]].slice(0, 4) : null,
-  style: SUB_STATS[r[0]] ? SUB_STATS[r[0]][4] : null,
-}));
-
-const STAT_KEYS = { F: ['meet', 'power', 'speed', 'field'], P: ['velo', 'ctrl', 'stam', 'brk'] };
-const STAT_LABEL = { meet: 'ミート', power: 'パワー', speed: '走力', field: '守備', velo: '球速', ctrl: 'コントロール', stam: 'スタミナ', brk: '変化球' };
-
-// 特殊能力
-const TRAITS = {
-  // 野手・良い能力
-  chance: { name: 'チャンス◎', good: true, role: 'F', desc: '得点圏で打力アップ' },
-  slugger: { name: 'アーチスト', good: true, role: 'F', desc: 'ホームランが出やすい' },
-  speedster: { name: '韋駄天', good: true, role: 'F', desc: '走塁と内野安打に強い' },
-  wall: { name: '鉄壁', good: true, role: 'F', desc: 'チームの守備力アップ' },
-  eye: { name: '選球眼', good: true, role: 'F', desc: '四球を選びやすく三振しにくい' },
-  clutch: { name: '終盤の鬼', good: true, role: 'F', desc: '7回以降に打力アップ' },
-  leadoff: { name: '切り込み隊長', good: true, role: 'F', desc: '先頭打者のとき出塁しやすい' },
-  // 野手・悪い能力
-  k_man: { name: '三振グセ', good: false, role: 'F', desc: '三振しやすい' },
-  error: { name: 'うっかり', good: false, role: 'F', desc: 'チームの守備力ダウン' },
-  chance_bad: { name: 'チャンス×', good: false, role: 'F', desc: '得点圏で打力ダウン' },
-  // 投手・良い能力
-  heavy: { name: '重い球', good: true, role: 'P', desc: '長打を打たれにくい' },
-  kshot: { name: '奪三振', good: true, role: 'P', desc: '三振を取りやすい' },
-  pinch_p: { name: 'ピンチ◎', good: true, role: 'P', desc: '得点圏で粘る' },
-  iron: { name: '鉄腕', good: true, role: 'P', desc: 'スタミナが減りにくい' },
-  nobi: { name: 'ノビ◎', good: true, role: 'P', desc: '空振りを奪いやすい' },
-  // 投手・悪い能力
-  gopher: { name: '一発病', good: false, role: 'P', desc: 'ホームランを打たれやすい' },
-  wild: { name: 'ノーコン', good: false, role: 'P', desc: '四球を出しやすい' },
-  // 共通
-  mood: { name: 'ムードメーカー', good: true, role: '*', desc: 'チームの調子が落ちにくい' },
-  mood_bad: { name: 'ムード×', good: false, role: '*', desc: 'チームの調子が落ちやすい' },
+// ---------- 能力の定義 ----------
+// 基礎能力14種: 野手6種＋投手3種＋球種5種（球種は0なら「持っていない」）
+const PITCH_KEYS = ['sl', 'cv', 'fk', 'sk', 'sh'];
+const STAT_KEYS = {
+  F: ['meet', 'power', 'speed', 'arm', 'field', 'catch'],
+  P: ['velo', 'ctrl', 'stam'].concat(PITCH_KEYS),
+};
+const STAT_LABEL = {
+  meet: 'ミート', power: 'パワー', speed: '走力', arm: '肩力', field: '守備力', catch: '捕球',
+  velo: '球速', ctrl: 'コントロール', stam: 'スタミナ',
+  sl: 'スライダー', cv: 'カーブ', fk: 'フォーク', sk: 'シンカー', sh: 'シュート',
+};
+// サブ能力7種（0〜100）
+const SUB_KEYS = ['grow', 'awk', 'brk', 'stab', 'spirit', 'rot', 'luck'];
+const SUB_LABEL = { grow: '成長力', awk: '覚醒力', brk: '突破力', stab: '安定感', spirit: 'チームスピリット', rot: 'くさりにくさ', luck: 'うん' };
+const SUB_DESC = {
+  grow: '練習での伸びやすさと特殊能力の覚えやすさ', awk: '覚醒のしやすさ', brk: '限界を超えて伸びる力。限界突破と守備適性アップのPも安くなる',
+  stab: '調子の安定しやすさ', spirit: '試合終盤の粘り（主将は2倍でチームに効く）', rot: 'ツヤの減りにくさ', luck: 'レアイベントの起きやすさと、試合での運',
 };
 
-// 相性: [選手A, 選手B, 能力補正(マイナスは不仲), 名前]
-const COMPATS = [
-  ['pencil', 'eraser', 8, '書いて消して'],
-  ['pencil', 'sharpener', 10, 'とがった絆'],
-  ['ruler', 'triangle', 6, '製図コンビ'],
-  ['triangle', 'compass', 7, '作図の達人'],
-  ['glue', 'scissors', 7, '工作名人'],
-  ['brush', 'inkstone', 12, '書道の心'],
-  ['stamp', 'note', 5, 'ハンコ押し'],
-  ['clip', 'linkclip', 8, 'つながる力'],
-  ['clip', 'safetypin', -5, 'とめ具ライバル'],
-  ['note', 'notebook', -4, '表紙で張り合う'],
-  ['palette', 'brush', 9, '絵ごころ'],
-  ['crayon', 'palette', 6, 'カラフル'],
-  ['pen', 'fountain', 7, 'インク仲間'],
-  ['memo', 'tag', 6, 'メモ魔'],
-  ['calendar', 'memo', 5, '予定は完璧'],
-  ['envelope', 'postbox', 10, 'お届けバッテリー'],
-  ['globe', 'compass', 8, '世界を測る'],
-  ['magnifier', 'books', 8, '調べ学習'],
-  ['keyboard', 'printer', 9, '出力完了'],
-  ['abacus', 'calendar', 6, '計算ずく'],
-  ['quill', 'scroll', 12, 'いにしえの書'],
-  ['bookmark', 'books', 7, 'ページの友'],
-  ['card', 'pencil', 5, 'テスト前夜'],
-  ['folder', 'clipboard', 6, '整理整頓'],
-  ['pushpin', 'pin', -6, 'とがり争い'],
-  ['eraser', 'printer', -5, '消せない印刷'],
-  ['trophy', 'note', 10, '重しと紙'],
-];
+// 投手の球種（[得意な球種, 2つ目, 3つ目]）。値は テンプレートの「変化球」をもとに 得意>2つ目>3つ目 の順に割り振る
+const PITCH_SET = {
+  crayon: ['cv', 'sk'], pen: ['sl', 'cv'], memo: ['cv', 'fk'], calendar: ['sh', 'sl'], brush: ['cv', 'fk'],
+  fountain: ['sl', 'sh'], magnifier: ['sl', 'cv'], pushpin: ['fk', 'sl'], envelope: ['sk', 'sh'], postbox: ['fk'],
+  scroll: ['cv', 'sl', 'fk'], quill: ['sl', 'fk'], nib: ['sl', 'sh'],
+  // 野手メインの二刀流・準二刀流
+  scissors: ['sl'], kakizome: ['fk'], trophy: ['sl', 'cv'],
+};
+// 守備位置ごとの肩力・捕球の傾向（野手の守備力からの差）
+const ARM_BY_POS = { 捕: 4, 一: -6, 二: -2, 三: 6, 遊: 4, 左: -2, 中: 4, 右: 8 };
+const CATCH_BY_POS = { 捕: 8, 一: 6, 二: 2, 三: 0, 遊: 2, 左: -2, 中: 0, 右: -2 };
 
-// 監督: 指導力(成長倍率), 練習難易度(ミニゲームの当たり判定の広さ 1=広い〜3=狭い)
-const COACHES = [
-  { id: 'c1', name: 'のんびり鉛筆監督', icon: '✏️', teach: 0.95, diff: 1, unlock: 0, desc: '練習はやさしいが伸びはそこそこ' },
-  { id: 'c2', name: 'きっちり定規監督', icon: '📏', teach: 1.05, diff: 2, unlock: 0, desc: 'バランス型' },
-  { id: 'c3', name: '熱血マーカー監督', icon: '🖍️', teach: 1.2, diff: 3, unlock: 0, desc: '練習は厳しいがよく伸びる' },
-  { id: 'c4', name: '名伯楽まんねんひつ監督', icon: '🖋️', teach: 1.15, diff: 1, unlock: 4, desc: 'やさしく、よく伸ばす名将' },
-  { id: 'c5', name: '鬼の朱肉監督', icon: '🔴', teach: 1.35, diff: 3, unlock: 8, desc: '最高の指導力、最高の難易度' },
-];
+function expandF(meet, power, speed, field, pos) {
+  return { meet, power, speed, arm: field + (ARM_BY_POS[pos] || 0), field, catch: field + (CATCH_BY_POS[pos] || 0) };
+}
+function expandP(id, velo, ctrl, stam, brk) {
+  const o = { velo, ctrl, stam, sl: 0, cv: 0, fk: 0, sk: 0, sh: 0 };
+  (PITCH_SET[id] || ['sl']).forEach((k, i) => { o[k] = brk - i * 8; });
+  return o;
+}
+
+const PLAYER_TEMPLATES = PLAYER_TEMPLATES_RAW.map(r => {
+  const sub = SUB_STATS[r[0]];
+  const F = r[3] === 'F', id = r[0];
+  return {
+    id, name: r[1], icon: r[2], role: r[3], pos: r[4], tier: r[5],
+    base: F ? expandF(r[6], r[7], r[8], r[9], r[4]) : expandP(id, r[6], r[7], r[8], r[9]),
+    // メインでない側の能力（二刀流・準二刀流のみ指定あり）
+    sub: sub ? (F ? expandP(id, sub[0], sub[1], sub[2], sub[3]) : expandF(sub[0], sub[1], sub[2], sub[3], '中')) : null,
+    style: sub ? sub[4] : null,
+    grow: r[10], brk: r[11], wear: r[12], traits: r[13], unlock: r[14],
+  };
+});
 
 // 対戦校の名前
 const RIVAL_SCHOOLS = [
@@ -159,9 +132,11 @@ const RIVAL_SCHOOLS = [
 const CHAMPION_SCHOOL = '王者・万年筆学院';
 
 const SCHOOL_TYPES = [
-  { id: 'normal', name: 'ふつうの高校', desc: '標準的な難易度', unlock: 0, startP: 150, pop: 30, tierBonus: 0, starMult: 1 },
-  { id: 'strong', name: '強豪校', desc: '有望な選手がそろう。人気も高い', unlock: 3, startP: 250, pop: 60, tierBonus: 1, starMult: 0.8 },
-  { id: 'weak', name: '弱小校', desc: '選手もお金も足りない。スターの報酬1.5倍', unlock: 5, startP: 60, pop: 10, tierBonus: -1, starMult: 1.5 },
+  // plv: 練習レベルの初期値 / judge: 練習の判定（PERFECTゾーンの広さ倍率） / popMul: 人気の上がりやすさ
+  // menus: 最初から使える練習（null なら全部）
+  { id: 'normal', name: 'ふつうの高校', desc: '標準的な難易度。練習はひととおりそろっている', unlock: 0, startP: 150, pop: 30, tierBonus: 0, starMult: 1, plv: 1, judge: 1, popMul: 1, menus: null },
+  { id: 'strong', name: '強豪校', desc: '有望な選手がそろい、練習レベルも高い。ただし判定は厳しく、人気も上がりにくい', unlock: 3, startP: 250, pop: 60, tierBonus: 1, starMult: 0.8, plv: 2, judge: 0.7, popMul: 0.6, menus: null },
+  { id: 'weak', name: '弱小校', desc: '選手もお金も練習メニューも足りない。判定は甘い。スターの報酬1.5倍', unlock: 5, startP: 60, pop: 10, tierBonus: -1, starMult: 1.5, plv: 1, judge: 1.4, popMul: 1.4, menus: ['suburi', 'dash', 'knock', 'pitching', 'running', 'rest'] },
 ];
 
 // 年間スケジュール (1年=30週、3年目は14週の大会で終了)
@@ -174,15 +149,6 @@ const TOURNAMENTS = [
   { year: 3, week: 14, name: '3年目 最後の夏' },
 ];
 const ROUND_NAMES = ['1回戦', '2回戦', '準々決勝', '準決勝', '決勝'];
-
-// 練習メニュー
-const PRACTICES = [
-  { id: 'bat', name: '打撃練習', icon: '🏏', gains: { meet: 1, power: 1 }, wear: 1, desc: 'ミート・パワー' },
-  { id: 'def', name: '守備・走塁', icon: '🧤', gains: { speed: 1, field: 1 }, wear: 1, desc: '走力・守備' },
-  { id: 'pit', name: '投球練習', icon: '⚾', gains: { velo: 1, ctrl: 1, brk: 1 }, wear: 1, desc: '球速・コントロール・変化球' },
-  { id: 'run', name: '体力づくり', icon: '🏃', gains: { stam: 1.3, power: 0.5, speed: 0.5 }, wear: 1.4, desc: 'スタミナ中心（すりへりやすい）' },
-  { id: 'rest', name: '休養', icon: '🛌', gains: {}, wear: 0, desc: '調子とツヤが回復' },
-];
 
 // 周回解放の告知
 const UNLOCK_MESSAGES = [
@@ -203,9 +169,3 @@ const UNLOCK_MESSAGES = [
   { runs: 20, text: '「でんせつのぶんちん」が登場……！' },
 ];
 
-// スターで買えるアイテム(周回中に使う)
-const ITEMS = [
-  { id: 'notebook', name: 'ひらめきノート', icon: '💡', cost: 120, desc: '選手1人の全能力+4、良い特殊能力を1つ習得' },
-  { id: 'fix', name: '修正テープ', icon: '🩹', cost: 60, desc: '選手1人の悪い特殊能力を1つ消す' },
-  { id: 'polish', name: 'ピカピカクロス', icon: '✨', cost: 40, desc: '選手1人のツヤを全回復し、絶好調にする' },
-];
