@@ -810,12 +810,23 @@ function applyPractice(run, meta, practiceId, chainN, rank = 'C') {
   }
   if (pr.id !== 'rest') {
     // 練習で得るP（練習レベルが高いほど多い。弱小は少なめ、強豪は多め）
-    report.P = Math.round((4 + lv * 3) * { normal: 1, strong: 1.4, weak: 0.6 }[school.id] * RANK_MUL[rank]);
+    report.P = Math.round((10 + lv * 6) * { normal: 1, strong: 1.4, weak: 0.6 }[school.id] * RANK_MUL[rank]);
     run.P += report.P;
     report.levelUp = addPracticeXp(run, practiceId, 1 + ('SA'.includes(rank) ? 1 : 0));
   }
   return report;
 }
+
+// ---------- Pの収入 ----------
+// 毎週の収入: 人気が高いほど多い。マネージャーの偵察ランクでも増える
+const weeklyIncome = run => { const m = managerOf(run); return Math.round(20 + run.pop * 0.7 + (m ? rankIdx(m.scout) * 3 : 0)); };
+// 偵察: 20週ごと（弱小は10週ごと）
+const scoutInterval = run => (run.school === 'weak' ? 10 : 20);
+const scoutGain = run => { const m = managerOf(run); return Math.round((200 + run.pop * 3 + (m ? rankIdx(m.scout) * 40 : 0)) * (run.school === 'weak' ? 0.6 : 1)); };
+const scoutWeeksLeft = run => scoutInterval(run) - (run.scoutTimer || 0);
+// 試合に勝ったときのP: 勝ち進むほど、人気が高いほど多い
+const winReward = (run, round) => Math.round((70 + round * 35) * (1 + run.pop / 100));
+const TITLE_REWARD = 500;
 
 // 週の終わり: 覚醒判定、収入、マネージャーの偵察
 function endOfWeek(run, meta) {
@@ -825,10 +836,18 @@ function endOfWeek(run, meta) {
     if (p.worn) continue;
     const base = (0.003 + Math.min(0.01, p.tenure * 0.0002)) * (0.5 + subv(run, p, 'awk') / 60);
     const rate = p.awakeCount > 0 ? base * 0.25 : base;
-    if (chance(rate)) { p.awake = 4; p.awakeCount++; notes.push(`${p.icon}${p.name} が覚醒した！ しばらく急成長する！`); }
+    if (chance(rate)) { p.awake = 4; p.awakeCount++; notes.push({ kind: 'awake', text: `${p.icon}${p.name} が覚醒した！ しばらく急成長する！` }); }
   }
   const m = managerOf(run);
-  run.P += 8 + Math.floor(run.pop / 6) + (m ? rankIdx(m.scout) * 2 : 0);
+  run.P += weeklyIncome(run);
+  // 偵察: 一定週ごとにまとまったPが入る（弱小は間隔が短い）
+  run.scoutTimer = (run.scoutTimer || 0) + 1;
+  if (run.scoutTimer >= scoutInterval(run)) {
+    run.scoutTimer = 0;
+    const gain = scoutGain(run);
+    run.P += gain;
+    notes.push({ kind: 'scout', text: `${m ? m.icon + m.name + 'の' : ''}偵察で他校の情報を集め、<b>${gain}P</b> を獲得した！` });
+  }
   // 特殊能力図鑑: チームの選手が持っている段階を記録
   for (const p of run.players) for (const t of traitList(p)) dexAdd(meta, 'traits', `${t.fam}:${t.lv}`);
   return notes;
@@ -1065,11 +1084,11 @@ function playTournamentGame(run) {
   tour.games.push(g);
   const popMul = schoolOf(run).popMul;
   if (g.winnerMine) {
-    run.gameWins++; run.P += 25 + tour.round * 10; run.pop = Math.min(100, Math.round(run.pop + 2 * popMul));
+    run.gameWins++; g.reward = winReward(run, tour.round); run.P += g.reward; run.pop = Math.min(100, Math.round(run.pop + 3 * popMul));
     // 勝つと練習レベルの経験値が少し入る
     for (const id of shuffle(Object.keys(run.plv)).slice(0, 2)) addPracticeXp(run, id, 1);
     tour.round++;
-    if (tour.round >= ROUND_NAMES.length) { tour.over = true; tour.won = true; run.titles++; run.P += 150; run.pop = Math.min(100, Math.round(run.pop + 10 * popMul)); }
+    if (tour.round >= ROUND_NAMES.length) { tour.over = true; tour.won = true; run.titles++; run.P += TITLE_REWARD; run.pop = Math.min(100, Math.round(run.pop + 12 * popMul)); }
   } else {
     tour.over = true; run.pop = Math.max(0, run.pop - 3);
   }

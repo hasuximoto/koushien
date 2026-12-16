@@ -129,6 +129,8 @@ function showHowto() {
   <p>練習は使うほどレベルが上がり（最大Lv5）、伸びと獲得Pが増えます。監督の<b>得意練習</b>（★）は伸びが1.3倍。イベントや監督・マネージャーで<b>特別練習</b>が開放されます。</p>
   <h3>👔 スタッフ</h3>
   <p>監督は練習難易度・指導力・覚醒力UP・突破力UP・チームスピリットUP・得意練習・作戦方針を、マネージャーは安定感UP・くさりにくさUP・うんUP・偵察を持っています。Pで雇えます（候補は毎年春に入れ替わり）。マネージャーには固有の連続イベントがある人も。</p>
+  <h3>💰 P（ポイント）</h3>
+  <p>毎週の収入（<b>人気</b>が高いほど多い）、練習、試合の勝利（勝ち進むほど・人気が高いほど多い。優勝で${TITLE_REWARD}P）、<b>偵察</b>（20週ごと。弱小は10週ごと。マネージャーの偵察ランクで増える）で手に入ります。勝つと人気が上がり、さらに稼げるようになります。</p>
   <h3>📈 能力</h3>
   <ul>
     <li><b>基礎能力14種</b>：ミート・パワー・走力・肩力・守備力・捕球／球速・コントロール・スタミナ・球種5種。全員が野手と投手の両方の能力を持ちます。</li>
@@ -261,7 +263,7 @@ async function showAutoJoined(added) {
 function topbar() {
   return `<div class="topbar">
     <div class="row"><span class="when">${run.runNo}周目｜${run.year}年目 第${run.week}週</span><span class="spacer"></span><button class="small ghost" data-act="menu">☰</button></div>
-    <div class="chips"><span class="chip p">💰 ${fmt(run.P)}P</span><span class="chip">📣 人気 ${run.pop}</span><span class="chip star">⭐ ${meta.stars}</span><span class="chip">🏆 ${run.titles}</span><span class="chip">🔗 Chain ${run.chain || 0}</span></div>
+    <div class="chips"><span class="chip p">💰 ${fmt(run.P)}P</span><span class="chip">📣 人気 ${run.pop}</span><span class="chip star">⭐ ${meta.stars}</span><span class="chip">🏆 ${run.titles}</span><span class="chip">🔗 Chain ${run.chain || 0}</span><span class="chip">🔭 偵察まで${scoutWeeksLeft(run)}週</span></div>
   </div>`;
 }
 function bindTopMenu() {
@@ -560,7 +562,10 @@ async function doPractice(id) {
     const ev = rollEvent(run, meta);
     if (ev) await showEvent(ev);
     const notes = endOfWeek(run, meta);
-    for (const n of notes) await modal(`<h2>✨ 覚醒！</h2><p>${n}</p>`, [{ label: 'すごい！', value: 1, cls: 'primary' }], 'gold');
+    for (const n of notes) {
+      if (n.kind === 'scout') await modal(`<h2>🔭 偵察</h2><p>${n.text}</p>`, [{ label: 'OK', value: 1, cls: 'primary' }]);
+      else await modal(`<h2>✨ 覚醒！</h2><p>${n.text}</p>`, [{ label: 'すごい！', value: 1, cls: 'primary' }], 'gold');
+    }
     checkWeekAch();
     const nx = advanceWeek(run, meta);
     save();
@@ -760,12 +765,12 @@ VIEWS.tour = function renderTour() {
     <div class="bracket">${bracket}</div>
     ${g ? `<div class="card">
       <div class="muted">${g.round}　vs ${g.home.mine ? g.away.name : g.home.name}（相手の強さ ${badge(g.rivalLevel)}）</div>
-      <div class="result-big ${g.winnerMine ? 'win' : 'lose'}">${g.winnerMine ? '勝利！' : '敗戦……'}</div>
+      <div class="result-big ${g.winnerMine ? 'win' : 'lose'}">${g.winnerMine ? '勝利！' : '敗戦……'}</div>${g.winnerMine && g.reward ? `<p style="text-align:center;margin:0">💰 +${g.reward}P</p>` : ''}
       ${scoreboardHTML(g)}
       <ul class="gamelog">${g.log.map(l => `<li class="${l.mine ? 'mine' : ''}">${l.text}</li>`).join('') || '<li>両チーム無得点の投手戦</li>'}</ul>
     </div>` : `<div class="card"><p>わが校のチーム力：<b>${teamPower(run)}</b></p><p class="muted">試合はオートで進みます。調子の良い選手が多いほど有利！</p></div>`}
     ${tour.over
-      ? `<div class="card" style="text-align:center">${tour.won ? `<div class="result-big win">🏆 優勝！！</div><p>おめでとう！ 150P と人気を獲得！</p>` : `<p>${ROUND_NAMES[tour.round]}で敗退……。次こそは！</p>`}</div>
+      ? `<div class="card" style="text-align:center">${tour.won ? `<div class="result-big win">🏆 優勝！！</div><p>おめでとう！ ${TITLE_REWARD}P と人気を獲得！</p>` : `<p>${ROUND_NAMES[tour.round]}で敗退……。次こそは！</p>`}</div>
          <button class="primary" style="width:100%" data-act="end">大会を終える</button>`
       : `<button class="primary" style="width:100%" data-act="play">${ROUND_NAMES[tour.round]} vs ${opp}　プレイボール！</button>`}
     ${tour.over ? '' : orderSummary()}
