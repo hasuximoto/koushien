@@ -182,3 +182,62 @@ h3 { font-size: 15px; }
 .apt { border: 1.5px solid var(--border); border-radius: 8px; padding: 4px; text-align: center; }
 .apt.now { border-color: var(--green); background: var(--green-l); }
 .apt button { margin-top: 2px; font-size: 11px; padding: 2px 4px; width: 100%; }
+
+/* 選手詳細（上部固定＋タブ） */
+.modal-box.pd { padding: 0; display: flex; flex-direction: column; overflow: hidden; max-height: 92vh; max-height: 92dvh; }
+.pd-top { background: var(--paper); border-bottom: 2px dashed var(--border); padding: 10px 12px 0; flex: none; }
+.pd-head { display: flex; align-items: center; gap: 6px; }
+.pd-head .ic { font-size: 34px; line-height: 1; }
+.pd-name { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.pd-name b { font-size: 18px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pd-name small { font-size: 12px; }
+.pd-head .nav { padding: 4px 8px; box-shadow: none; border-width: 1.5px; font-size: 12px; }
+.pd-head .close { width: 40px; height: 40px; padding: 0; border-radius: 50%; font-size: 18px; font-weight: 900; box-shadow: 0 2px 0 var(--ink); flex: none; }
+.pd-status { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 13px; margin: 8px 0; }
+.pd-status .tsuya { display: inline-flex; align-items: center; gap: 4px; }
+.pd-status button { padding: 2px 8px; font-size: 12px; }
+.pd-tabs { margin: 0 0 8px; }
+.pd-tabs button { font-size: 13px; padding: 6px 2px; }
+.pd-body { overflow-y: auto; padding: 10px 12px 16px; flex: 1; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; }
+.pd-sum { display: flex; align-items: center; gap: 6px; font-weight: 700; margin-bottom: 6px; }
+.pd-sum .muted { font-weight: 400; font-size: 11px; }
+.srow { display: grid; grid-template-columns: 84px 28px minmax(0, 1fr) 62px; gap: 8px; align-items: center; padding: 8px 0; border-bottom: 1px dashed var(--border); }
+.srow .sl { font-weight: 700; font-size: 13px; white-space: nowrap; display: flex; flex-direction: column; line-height: 1.2; }
+.srow .sl small { font-weight: 400; font-size: 11px; color: var(--muted); }
+.srow .sb small { font-size: 11px; }
+.srow .lb, .apt button { display: flex; flex-direction: column; align-items: center; line-height: 1.15; font-size: 11px; padding: 3px 2px; }
+.srow .lb small, .apt button small { font-size: 10px; opacity: .8; }
+.note { font-size: 12px; margin-top: 8px; }
+.apt-h { display: flex; align-items: center; justify-content: center; gap: 4px; }
+.apt.weak { background: #fdecea; }
+.trait-list { display: grid; gap: 6px; }
+.trait { border: 1.5px solid; border-radius: 8px; padding: 6px 10px; display: flex; flex-direction: column; font-size: 13px; }
+.trait.good { border-color: var(--blue); color: var(--blue); }
+.trait.bad { border-color: var(--red); color: var(--red); }
+.trait span { color: var(--ink); font-size: 12px; }
+.item-row { display: grid; grid-template-columns: 28px minmax(0, 1fr) auto; gap: 8px; align-items: center; padding: 6px 0; border-bottom: 1px dashed var(--border); }
+.item-row .ic { font-size: 22px; }
+
+/* 選手カード（勧誘・ドラフト） */
+.pcard { padding: 10px; }
+.pc-head { display: flex; align-items: center; gap: 8px; }
+.pc-head .ic { font-size: 30px; line-height: 1; }
+.pc-name { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 6px; }
+.pc-name b { font-size: 16px; }
+.pc-name .role { font-size: 12px; color: var(--muted); }
+.mini-stats { margin: 8px 0 6px; border: 1.5px solid var(--border); border-radius: 8px; overflow: hidden; }
+.ms-row { display: grid; grid-template-columns: 34px repeat(5, minmax(0, 1fr)); align-items: center; }
+.ms-row + .ms-row { border-top: 1px dashed var(--border); }
+.ms-row.main { background: var(--green-l); }
+.ms-l { font-size: 11px; font-weight: 800; text-align: center; color: var(--muted); }
+.ms-row.main .ms-l { color: var(--green); }
+.ms-c { display: flex; flex-direction: column; align-items: center; padding: 3px 0; gap: 1px; }
+.ms-c small { font-size: 9.5px; color: var(--muted); white-space: nowrap; }
+.ms-c.ov { border-right: 1px dashed var(--border); }
+.ms-c .badge { min-width: 26px; }
+.pc-meta { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 10px; font-size: 12px; color: var(--muted); }
+.pc-meta b { color: var(--ink); margin: 0 4px 0 1px; }
+.pc-meta .wear { letter-spacing: -1px; font-weight: 400; }
+.pc-note { font-size: 12px; margin-top: 6px; }
+.sortbar { align-items: center; margin-top: 10px; }
+.sortbar .muted { flex: none; padding-right: 2px; }
