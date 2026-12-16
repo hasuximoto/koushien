@@ -47,28 +47,62 @@ const legendScoutUnlocked = meta => meta.runs >= 4;
 // ドラフト登録の世代ボーナス（1世代ごとに初期能力・限界+2、最大+10）
 const draftBonus = gen => Math.min(10, gen * 2);
 
+const ALL_KEYS = STAT_KEYS.F.concat(STAT_KEYS.P);
+const otherRole = r => (r === 'F' ? 'P' : 'F');
+// メインでない側の能力の伸びやすさ（二刀流はほぼ同じ、準二刀流はやや低い、それ以外は半分以下）
+const subGrowOf = tpl => (tpl.style === '二刀流' ? 0.95 : tpl.style === '準二刀流' ? 0.7 : 0.45);
+
+// 守備適性を生成（0〜100）。メインのポジションが高く、同じグループ（内野/外野）はそこそこ
+function genApt(tpl, quality) {
+  const apt = {};
+  const q = quality * 5;
+  if (tpl.role === 'F') {
+    const g = POS_GROUP[tpl.pos];
+    for (const pos of POSITIONS) {
+      if (pos === tpl.pos) apt[pos] = rint(72, 90);
+      else if (pos === '捕') apt[pos] = rint(5, 25);
+      else if (POS_GROUP[pos] === g) apt[pos] = rint(25, 55);
+      else apt[pos] = g === 'C' ? rint(20, 40) : rint(15, 40);
+      if (pos !== tpl.pos) apt[pos] = Math.min(95, apt[pos] + q);
+    }
+    // ひとつは「サブポジション」として高めに
+    const subs = POSITIONS.filter(p => p !== tpl.pos && p !== '捕');
+    const sp = pick(subs);
+    apt[sp] = Math.max(apt[sp], rint(50, 70) + q);
+  } else {
+    for (const pos of POSITIONS) apt[pos] = pos === '捕' ? rint(5, 20) : rint(10, 32);
+    // 二刀流・準二刀流は野手としてのポジションを持つ
+    if (tpl.sub) { const sp = pick(['一', '三', '左', '中', '右']); apt[sp] = rint(tpl.style === '二刀流' ? 65 : 50, tpl.style === '二刀流' ? 82 : 65); }
+  }
+  return apt;
+}
+
 function makePlayer(run, tpl, grade, quality, meta) {
   // quality: 0=入部希望, 1=スカウト, 2=伝説のスカウト
-  const keys = STAT_KEYS[tpl.role];
   const gradeBonus = (grade - 1) * 7;
   const qBonus = quality * 4;
   const d = meta && meta.draft && meta.draft[tpl.id];
   const db = d ? draftBonus(d.gen) : 0;
   const s = {}, cap = {};
-  for (const k of keys) {
+  // メイン側の能力
+  for (const k of STAT_KEYS[tpl.role]) {
     s[k] = clamp(tpl.base[k] + rnd(-6, 6) + gradeBonus + qBonus + db, 10, 100);
     cap[k] = clamp(Math.round(tpl.base[k] + 34 + tpl.tier * 4 + rnd(-8, 10) + quality * 4 + db), Math.round(s[k]) + 5, 100 + db);
   }
+  // メインでない側の能力（二刀流は指定値、それ以外は低め）
+  fillSubStats(tpl, s, cap, gradeBonus + db);
   // ドラフト登録された選手は特殊能力を引き継ぐ
   const traits = d ? [...new Set(d.traits.concat(tpl.traits))].filter(k => TRAITS[k]) : tpl.traits.slice();
   if (traits.includes('chance') && traits.includes('chance_bad')) traits.splice(traits.indexOf('chance_bad'), 1);
   if (traits.includes('mood') && traits.includes('mood_bad')) traits.splice(traits.indexOf('mood_bad'), 1);
   // スカウトほど特殊能力が付きやすい
   const extra = quality === 2 ? 2 : quality === 1 ? 1 : (chance(0.25) ? 1 : 0);
-  for (let i = 0; i < extra; i++) addRandomTrait({ role: tpl.role, traits }, true);
-  if (quality === 0 && chance(0.25)) addRandomTrait({ role: tpl.role, traits }, false);
+  const twoWay = tpl.style === '二刀流';
+  for (let i = 0; i < extra; i++) addRandomTrait({ role: tpl.role, twoWay, traits }, true);
+  if (quality === 0 && chance(0.25)) addRandomTrait({ role: tpl.role, twoWay, traits }, false);
   return {
     uid: ++run.uidSeq, tid: tpl.id, name: tpl.name, icon: tpl.icon, role: tpl.role, pos: tpl.pos, tier: tpl.tier,
+    style: tpl.style, twoWay, subGrow: subGrowOf(tpl), apt: genApt(tpl, quality),
     grade, s, cap,
     grow: +(tpl.grow * rnd(0.9, 1.1) * (1 + quality * 0.05)).toFixed(2),
     brk: +(tpl.brk * rnd(0.9, 1.1)).toFixed(2),
@@ -83,7 +117,7 @@ function addRandomTrait(p, good) {
   const pool = Object.keys(TRAITS).filter(k => {
     const t = TRAITS[k];
     if (t.good !== good) return false;
-    if (t.role !== '*' && t.role !== p.role) return false;
+    if (t.role !== '*' && t.role !== p.role && !p.twoWay) return false;
     if (p.traits.includes(k)) return false;
     // 相反する能力は持たない
     if (k === 'chance_bad' && p.traits.includes('chance')) return false;
@@ -105,9 +139,71 @@ function removeBadTrait(p) {
   return k;
 }
 
-function overall(p) {
-  const keys = STAT_KEYS[p.role];
-  return keys.reduce((a, k) => a + p.s[k], 0) / keys.length;
+function fillSubStats(tpl, s, cap, bonus) {
+  for (const k of STAT_KEYS[otherRole(tpl.role)]) {
+    if (k in s) continue;
+    const i = STAT_KEYS[otherRole(tpl.role)].indexOf(k);
+    const base = tpl.sub ? tpl.sub[i] : (tpl.role === 'P' ? rint(16, 30) : rint(10, 24));
+    s[k] = clamp(base + rnd(-5, 5) + bonus * (tpl.sub ? 1 : 0.5), 5, 100);
+    cap[k] = clamp(Math.round(base + (tpl.sub ? 34 + tpl.tier * 4 : 24) + rnd(-6, 8)), Math.round(s[k]) + 5, 100);
+  }
+}
+
+// メイン側の能力キー（二刀流は両方）
+const mainKeys = p => (p.twoWay ? ALL_KEYS : STAT_KEYS[p.role]);
+const avgKeys = (p, keys) => keys.reduce((a, k) => a + p.s[k], 0) / keys.length;
+// 野手総合: 4能力の平均＋守備適性（上位3ポジション）による補正
+function overallF(p) {
+  const top3 = POSITIONS.map(pos => p.apt[pos]).sort((a, b) => b - a).slice(0, 3);
+  const aptAvg = top3.reduce((a, b) => a + b, 0) / 3;
+  return avgKeys(p, STAT_KEYS.F) + (aptAvg - 50) * 0.08;
+}
+const overallP = p => avgKeys(p, STAT_KEYS.P);
+// 総合（評価・並び替え用）: 得意な方の総合力
+function overall(p) { return Math.max(overallF(p), overallP(p)); }
+// 二刀流・準二刀流の表示（育成で両方伸ばせば、元が野手/投手でも二刀流になる）
+function roleLabel(p) {
+  const f = overallF(p), pp = overallP(p);
+  if (f >= 55 && pp >= 55) return '二刀流';
+  if (p.style) return p.style;
+  if (f >= 45 && pp >= 45) return '準二刀流';
+  return p.role === 'P' ? '投手' : '野手';
+}
+
+// 以前のバージョンのセーブデータを新形式に変換（全能力・守備適性の追加）
+function migratePlayer(p) {
+  const tpl = PLAYER_TEMPLATES.find(t => t.id === p.tid);
+  if (!tpl) return;
+  if (!p.apt) p.apt = genApt(tpl, 0);
+  if (p.subGrow === undefined) { p.subGrow = subGrowOf(tpl); p.style = tpl.style; p.twoWay = tpl.style === '二刀流'; }
+  if (ALL_KEYS.some(k => !(k in p.s))) fillSubStats(tpl, p.s, p.cap, (p.grade - 1) * 7);
+}
+function migrateRun(run) {
+  if (!run) return;
+  run.players.forEach(migratePlayer);
+  if (run.alumni) run.alumni.forEach(migratePlayer);
+  if (run.recruit) run.recruit.candidates.forEach(migratePlayer);
+  orderPlayers(run);
+}
+// オーダーの手動編集: 打順 i の枠に選手 uid を入れる（すでにスタメンなら入れ替え）
+function setOrderPlayer(run, i, uid) {
+  repairOrder(run); run.orderMode = 'manual';
+  const j = run.order.findIndex(s => s.uid === uid);
+  if (j >= 0) [run.order[i].uid, run.order[j].uid] = [run.order[j].uid, run.order[i].uid];
+  else run.order[i].uid = uid;
+}
+// 打順 i の守備位置を pos に（そのポジションの人と守備位置を入れ替え）
+function setOrderPos(run, i, pos) {
+  repairOrder(run); run.orderMode = 'manual';
+  const j = run.order.findIndex(s => s.pos === pos);
+  if (j >= 0) [run.order[i].pos, run.order[j].pos] = [run.order[j].pos, run.order[i].pos];
+}
+// 打順の入れ替え（dir: -1 で上へ, +1 で下へ）
+function moveOrder(run, i, dir) {
+  repairOrder(run); run.orderMode = 'manual';
+  const j = i + dir;
+  if (j < 0 || j >= run.order.length) return;
+  [run.order[i], run.order[j]] = [run.order[j], run.order[i]];
 }
 
 // ---------- 周回の開始 ----------
@@ -173,17 +269,42 @@ function recruitValid(run) {
   const total = run.players.length + chosen.length;
   const pitchers = run.players.concat(chosen).filter(p => p.role === 'P').length;
   if (total > MAX_ROSTER) return `部員は${MAX_ROSTER}人までです`;
-  if (total < 9) return `試合には9人以上必要です（あと${9 - total}人）`;
-  if (pitchers < 1) return '投手が1人以上必要です';
+  // 人数が足りない場合は autoFill で自動入部させるので、ここではエラーにしない
   return null;
+}
+// 試合に必要な人数（9人）に足りない分を数える。投手が本職の選手が1人もいなければ投手を1人補う
+function shortage(players) {
+  const P = players.some(p => p.role === 'P') ? 0 : 1;
+  return { F: Math.max(0, 9 - players.length - P), P };
+}
+// 足りない分だけ、ランクの低い選手（ティア1・能力低め）を自動で入部させる
+function autoFill(run, meta) {
+  const need = shortage(run.players);
+  const added = [];
+  const owned = () => new Set(run.players.map(p => p.tid));
+  for (const role of ['P', 'F']) {
+    for (let i = 0; i < need[role]; i++) {
+      const pool = unlockedTemplates(meta).filter(t => t.tier === 1 && t.role === role);
+      const fresh = pool.filter(t => !owned().has(t.id));
+      const t = pick(fresh.length ? fresh : pool);
+      // ドラフトの引き継ぎはなし（meta を渡さない）
+      const p = makePlayer(run, t, 1, 0, null);
+      for (const k of mainKeys(p)) p.s[k] = Math.max(10, p.s[k] - 6);
+      p.autoJoined = true;
+      run.players.push(p);
+      meta.seen[p.tid] = true;
+      added.push(p);
+    }
+  }
+  return added;
 }
 function finishRecruit(run, meta) {
   const chosen = run.recruit.candidates.filter(c => run.recruit.chosen.includes(c.uid));
   run.players.push(...chosen);
-  chosen.forEach(p => { meta.seen[p.tid] = true; });
   run.players.forEach(p => { meta.seen[p.tid] = true; });
   run.recruit = null;
   run.phase = 'week';
+  return autoFill(run, meta);
 }
 
 // ---------- 相性 ----------
@@ -204,20 +325,111 @@ function effStat(run, p, k) {
 }
 
 // ---------- オーダー ----------
-function lineup(run) {
-  const F = run.players.filter(p => p.role === 'F').sort((a, b) => overall(b) - overall(a));
-  const P = run.players.filter(p => p.role === 'P').sort((a, b) => overall(b) - overall(a));
-  const starters = F.slice(0, 8);
-  return { starters, pitchers: P, bench: F.slice(8) };
+// ---------- オーダー（打順・守備位置） ----------
+// run.order = [{ uid, pos }] ×9（打順順）。pos は '投' または POSITIONS のどれか
+const ORDER_POS = ['投'].concat(POSITIONS);
+// 守備適性による守備力の倍率（適性0で×0.4、100で×1.0）
+const aptFactor = a => 0.4 + 0.6 * clamp(a, 0, 100) / 100;
+const batValue = p => p.s.meet * 0.5 + p.s.power * 0.35 + p.s.speed * 0.15;
+// ポジションへの向き（オーダーおまかせ用）: 打撃＋そのポジションでの守備
+function posValue(p, pos) {
+  if (pos === '投') return overallP(p);
+  // 不慣れなポジション（適性50未満）はエラーが増えるので強めに減点
+  const a = p.apt[pos];
+  const unfamiliar = a < 50 ? (50 - a) * 0.5 : 0;
+  return batValue(p) * 0.55 + p.s.field * aptFactor(a) * 0.45 * POS_WEIGHT[pos] - unfamiliar;
+}
+// おまかせ: 投手→守備の重要なポジション順に、空いている選手から一番向いている選手を選ぶ
+function autoOrder(run) {
+  const used = new Set();
+  const slots = [];
+  const take = pos => {
+    let best = null;
+    for (const p of run.players) if (!used.has(p.uid) && !p.worn && (!best || posValue(p, pos) > posValue(best, pos))) best = p;
+    if (!best) for (const p of run.players) if (!used.has(p.uid) && (!best || posValue(p, pos) > posValue(best, pos))) best = p;
+    if (best) { used.add(best.uid); slots.push({ uid: best.uid, pos }); }
+  };
+  take('投');
+  for (const pos of ['捕', '遊', '中', '二', '三', '右', '左', '一']) take(pos);
+  // 入れ替えで改善: 守備位置どうしの交換、控え選手との交換を、良くならなくなるまで試す
+  const P = uid => run.players.find(p => p.uid === uid);
+  const val = s => posValue(P(s.uid), s.pos);
+  const field = slots.filter(s => s.pos !== '投');
+  for (let iter = 0; iter < 30; iter++) {
+    let improved = false;
+    for (let i = 0; i < field.length; i++) for (let j = i + 1; j < field.length; j++) {
+      const a = field[i], b = field[j];
+      const before = val(a) + val(b);
+      [a.pos, b.pos] = [b.pos, a.pos];
+      if (val(a) + val(b) > before + 0.01) improved = true; else [a.pos, b.pos] = [b.pos, a.pos];
+    }
+    for (const s of field) for (const p of run.players) {
+      if (used.has(p.uid) || p.worn) continue;
+      if (posValue(p, s.pos) > val(s) + 0.01) { used.delete(s.uid); used.add(p.uid); s.uid = p.uid; improved = true; }
+    }
+    if (!improved) break;
+  }
+  run.order = battingOrder(run, slots);
+}
+// 打順: 打力順に並べ、1・2番に出塁型、3〜5番に長打型
+function battingOrder(run, slots) {
+  const pl = s => run.players.find(p => p.uid === s.uid);
+  const sorted = slots.slice().sort((a, b) => batValue(pl(b)) - batValue(pl(a)));
+  const idx = [3, 1, 0, 2, 4, 5, 6, 7, 8];
+  return idx.filter(i => i < sorted.length).map(i => sorted[i]);
+}
+// 部員の入れ替わりで抜けた枠を埋める（打順と守備位置はなるべくそのまま）
+function repairOrder(run) {
+  if (!run.order || !Array.isArray(run.order)) { autoOrder(run); return; }
+  const ids = new Set(run.players.map(p => p.uid));
+  const seen = new Set();
+  run.order = run.order.filter(s => ORDER_POS.includes(s.pos));
+  for (const s of run.order) { if (!ids.has(s.uid) || seen.has(s.uid)) s.uid = null; else seen.add(s.uid); }
+  // 足りないポジションの枠を追加
+  for (const pos of ORDER_POS) if (!run.order.some(s => s.pos === pos)) run.order.push({ uid: null, pos });
+  run.order = run.order.slice(0, 9);
+  for (const s of run.order) {
+    if (s.uid !== null) continue;
+    let best = null;
+    for (const p of run.players) if (!seen.has(p.uid) && (!best || posValue(p, s.pos) > posValue(best, s.pos))) best = p;
+    if (best) { s.uid = best.uid; seen.add(best.uid); }
+  }
+  run.order = run.order.filter(s => s.uid !== null);
+}
+// run.orderMode: 'auto'（おまかせ: 毎回いちばん良い並びに更新）/ 'manual'（手動: 抜けた枠だけ埋める）
+function orderPlayers(run) {
+  if (run.orderMode === 'manual') repairOrder(run); else autoOrder(run);
+  return run.order.map(s => ({ p: run.players.find(x => x.uid === s.uid), pos: s.pos }));
+}
+const pitcherOfOrder = run => { const s = orderPlayers(run).find(x => x.pos === '投'); return s ? s.p : null; };
+// 控え投手（スタメン以外で投手能力のある選手）
+function relievers(run) {
+  const inOrder = new Set(run.order.map(s => s.uid));
+  return run.players.filter(p => !inOrder.has(p.uid) && overallP(p) >= 30).sort((a, b) => overallP(b) - overallP(a));
 }
 function teamPower(run) {
-  const { starters, pitchers } = lineup(run);
+  const ord = orderPlayers(run);
   let sum = 0;
-  for (const p of starters) for (const k of STAT_KEYS.F) sum += effStat(run, p, k);
-  sum += (8 - starters.length) * 4 * 20;
-  if (pitchers[0]) for (const k of STAT_KEYS.P) sum += effStat(run, pitchers[0], k) * 2;
-  if (pitchers[1]) for (const k of STAT_KEYS.P) sum += effStat(run, pitchers[1], k) * 0.5;
+  for (const { p, pos } of ord) {
+    if (pos === '投') {
+      for (const k of STAT_KEYS.P) sum += effStat(run, p, k) * 2;
+      sum += (effStat(run, p, 'meet') + effStat(run, p, 'power')) * 0.5;
+    } else {
+      sum += effStat(run, p, 'meet') + effStat(run, p, 'power') + effStat(run, p, 'speed');
+      sum += effStat(run, p, 'field') * aptFactor(p.apt[pos]) * POS_WEIGHT[pos];
+    }
+  }
+  sum += (9 - ord.length) * 4 * 20;
+  const r = relievers(run)[0];
+  if (r) for (const k of STAT_KEYS.P) sum += effStat(run, r, k) * 0.5;
   return Math.round(sum * 1.1);
+}
+// 守備適性をPで上げる
+const aptUpCost = (p, pos) => Math.round(20 + p.apt[pos] * 0.8);
+function aptUp(run, p, pos) {
+  const c = aptUpCost(p, pos);
+  if (run.P < c || p.apt[pos] >= 100) return false;
+  run.P -= c; p.apt[pos] = Math.min(100, p.apt[pos] + 10); return true;
 }
 
 // ---------- 練習 ----------
@@ -264,8 +476,12 @@ function applyPractice(run, meta, practiceId, chainN) {
     const condMul = 1 + p.cond * 0.08;
     const awakeMul = p.awake > 0 ? 2.2 : 1;
     let total = 0;
-    for (const [k, w] of Object.entries(pr.gains)) {
+    const mk = mainKeys(p);
+    for (const [k0, w0] of Object.entries(pr.gains)) {
+      const k = k0;
       if (!(k in p.s)) continue;
+      // メインでない側の能力は伸びにくい（二刀流はほぼ同じ）
+      const w = w0 * (mk.includes(k) ? 1 : p.subGrow);
       const g = 1.45 * w * coach.teach * p.grow * condMul * awakeMul * chainMul * rnd(0.7, 1.3);
       if (p.s[k] + g <= p.cap[k]) {
         p.s[k] += g; total += g;
@@ -280,6 +496,14 @@ function applyPractice(run, meta, practiceId, chainN) {
           total += br * 0.6;
           if (br > 0.8) report.breaks.push(p.uid);
         }
+      }
+    }
+    // 守備・走塁練習では、いま守っているポジションの適性が少しずつ上がる（コンバート）
+    if (pr.id === 'def' && run.order) {
+      const slot = run.order.find(s => s.uid === p.uid && s.pos !== '投');
+      if (slot && p.apt[slot.pos] < 100) {
+        const up = (p.apt[slot.pos] < 60 ? 1.6 : 0.8) * chainMul * rnd(0.7, 1.3);
+        p.apt[slot.pos] = Math.min(100, p.apt[slot.pos] + up);
       }
     }
     if (total > 0) report.gains.push({ uid: p.uid, total });
@@ -330,7 +554,7 @@ function useItem(run, meta, itemId, p) {
   if (meta.stars < item.cost) return { ok: false, msg: 'スターが足りません' };
   let msg = '';
   if (itemId === 'notebook') {
-    for (const k of STAT_KEYS[p.role]) { p.s[k] = Math.min(STAT_MAX, p.s[k] + 4); p.cap[k] = Math.max(p.cap[k], p.s[k]); }
+    for (const k of mainKeys(p)) { p.s[k] = Math.min(STAT_MAX, p.s[k] + 4); p.cap[k] = Math.max(p.cap[k], p.s[k]); }
     const k = addRandomTrait(p, true);
     msg = `${p.name} の全能力+4` + (k ? `、「${TRAITS[k].name}」を習得！` : '');
   } else if (itemId === 'fix') {
@@ -352,7 +576,7 @@ const EVENTS = [
   {
     rarity: 'normal', w: 10, make: run => {
       const p = pick(run.players.filter(x => !x.worn)); if (!p) return null;
-      const k = pick(STAT_KEYS[p.role]);
+      const k = pick(mainKeys(p));
       return { title: '自主練習', text: `${p.icon}${p.name} が練習後も残って${STAT_LABEL[k]}を磨いていた。`, apply: () => { p.s[k] = Math.min(p.cap[k], p.s[k] + 3); return `${p.name} の${STAT_LABEL[k]}が上がった！`; } };
     }
   },
@@ -377,7 +601,7 @@ const EVENTS = [
       const p = pick(run.players);
       return {
         title: '居残り特訓の誘い', text: `${p.icon}${p.name}「もっと練習したいです！」`, choices: [
-          { label: '付き合う（能力↑ ツヤ↓）', apply: () => { for (const k of STAT_KEYS[p.role]) p.s[k] = Math.min(p.cap[k], p.s[k] + 1.5); p.tsuya = Math.max(1, p.tsuya - 10); return `${p.name} の全能力が少し上がった。ツヤが少し減った。`; } },
+          { label: '付き合う（能力↑ ツヤ↓）', apply: () => { for (const k of mainKeys(p)) p.s[k] = Math.min(p.cap[k], p.s[k] + 1.5); p.tsuya = Math.max(1, p.tsuya - 10); return `${p.name} の全能力が少し上がった。ツヤが少し減った。`; } },
           { label: '休ませる（調子↑）', apply: () => { p.cond = clamp(p.cond + 1, -2, 2); return `${p.name} の調子が上がった。`; } },
         ]
       };
@@ -403,7 +627,7 @@ const EVENTS = [
   {
     rarity: 'normal', w: 6, make: run => ({
       title: '練習試合', text: '近くの高校から練習試合の申し込みがあった。', choices: [
-        { label: '受ける', apply: () => { const win = chance(clamp(teamPower(run) / 3000, 0.2, 0.85)); if (win) { run.P += 40; run.pop = Math.min(100, run.pop + 2); run.players.forEach(p => { if (!p.worn) { const k = pick(STAT_KEYS[p.role]); p.s[k] = Math.min(p.cap[k], p.s[k] + 1); } }); return '勝利！ Pを40獲得、人気と能力が少し上がった！'; } run.players.forEach(p => p.cond = clamp(p.cond - (chance(0.4) ? 1 : 0), -2, 2)); return '負けてしまった……調子を落とした選手がいる。'; } },
+        { label: '受ける', apply: () => { const win = chance(clamp(teamPower(run) / 3000, 0.2, 0.85)); if (win) { run.P += 40; run.pop = Math.min(100, run.pop + 2); run.players.forEach(p => { if (!p.worn) { const k = pick(mainKeys(p)); p.s[k] = Math.min(p.cap[k], p.s[k] + 1); } }); return '勝利！ Pを40獲得、人気と能力が少し上がった！'; } run.players.forEach(p => p.cond = clamp(p.cond - (chance(0.4) ? 1 : 0), -2, 2)); return '負けてしまった……調子を落とした選手がいる。'; } },
         { label: '断る', apply: () => '今週は練習に集中することにした。' },
       ]
     })
@@ -438,8 +662,8 @@ const EVENTS = [
       const p = pick(run.players);
       return {
         title: '消えた選手', text: `${p.icon}${p.name} が筆箱の奥に落ちて行方不明に！`, choices: [
-          { label: '30Pかけて大捜索', apply: () => { if (run.P < 30) { for (const k of STAT_KEYS[p.role]) p.s[k] = Math.max(5, p.s[k] - 3); return 'Pが足りず捜索できなかった。見つかったが、能力が下がってしまった……'; } run.P -= 30; return `無事に${p.name}を見つけた！`; } },
-          { label: '自力で戻るのを待つ', apply: () => { if (chance(0.5)) return `${p.name} は自力で戻ってきた！`; for (const k of STAT_KEYS[p.role]) p.s[k] = Math.max(5, p.s[k] - 3); return `${p.name} は戻ってきたが、能力が下がってしまった……`; } },
+          { label: '30Pかけて大捜索', apply: () => { if (run.P < 30) { for (const k of mainKeys(p)) p.s[k] = Math.max(5, p.s[k] - 3); return 'Pが足りず捜索できなかった。見つかったが、能力が下がってしまった……'; } run.P -= 30; return `無事に${p.name}を見つけた！`; } },
+          { label: '自力で戻るのを待つ', apply: () => { if (chance(0.5)) return `${p.name} は自力で戻ってきた！`; for (const k of mainKeys(p)) p.s[k] = Math.max(5, p.s[k] - 3); return `${p.name} は戻ってきたが、能力が下がってしまった……`; } },
         ]
       };
     }
@@ -452,13 +676,13 @@ const EVENTS = [
   },
   {
     rarity: 'gold', w: 1.2, make: run => ({
-      title: '伝説のOB来校', text: 'かつて全国を制した伝説のOBが指導に来てくれた！', apply: () => { run.players.forEach(p => { if (p.worn) return; for (const k of STAT_KEYS[p.role]) p.s[k] = Math.min(p.cap[k], p.s[k] + 2); }); return '全員の全能力が上がった！'; }
+      title: '伝説のOB来校', text: 'かつて全国を制した伝説のOBが指導に来てくれた！', apply: () => { run.players.forEach(p => { if (p.worn) return; for (const k of mainKeys(p)) p.s[k] = Math.min(p.cap[k], p.s[k] + 2); }); return '全員の全能力が上がった！'; }
     })
   },
   {
     rarity: 'gold', w: 1, make: run => {
       const p = pick(run.players.filter(x => !x.worn)); if (!p) return null;
-      return { title: '限界の先へ', text: `${p.icon}${p.name} が壁を越えた！`, apply: () => { for (const k of STAT_KEYS[p.role]) p.cap[k] = Math.min(STAT_MAX, p.cap[k] + 4); return `${p.name} の全能力の限界が+4された！`; } };
+      return { title: '限界の先へ', text: `${p.icon}${p.name} が壁を越えた！`, apply: () => { for (const k of mainKeys(p)) p.cap[k] = Math.min(STAT_MAX, p.cap[k] + 4); return `${p.name} の全能力の限界が+4された！`; } };
     }
   },
 ];
@@ -479,29 +703,29 @@ function rollEvent(run) {
 
 // ---------- 試合シミュレーション ----------
 function buildMyTeam(run) {
-  const { starters, pitchers } = lineup(run);
-  const bat = starters.map(p => ({
-    name: p.name, icon: p.icon,
-    meet: effStat(run, p, 'meet'), power: effStat(run, p, 'power'), speed: effStat(run, p, 'speed'), field: effStat(run, p, 'field'),
-    traits: p.traits,
-  }));
-  while (bat.length < 8) bat.push({ name: '助っ人', icon: '👤', meet: 20, power: 20, speed: 20, field: 20, traits: [] });
-  const pit = pitchers.map(p => ({
+  // オーダー通りの打順で、投手も自分の打撃能力で打つ（二刀流が活きる）
+  const ord = orderPlayers(run);
+  const toPit = p => ({
     name: p.name, icon: p.icon,
     velo: effStat(run, p, 'velo'), ctrl: effStat(run, p, 'ctrl'), stam: effStat(run, p, 'stam'), brk: effStat(run, p, 'brk'),
     traits: p.traits,
+  });
+  const order = ord.map(({ p, pos }) => ({
+    name: p.name, icon: p.icon, pos,
+    meet: effStat(run, p, 'meet'), power: effStat(run, p, 'power'), speed: effStat(run, p, 'speed'),
+    field: effStat(run, p, 'field') * (pos === '投' ? 1 : aptFactor(p.apt[pos])),
+    traits: p.traits,
   }));
-  if (!pit.length) {
-    // 投手がいない場合は野手が緊急登板（能力は大きく下がる）
-    const f = bat.slice().sort((a, b) => b.field - a.field)[0];
-    pit.push({ name: f.name + '(緊急登板)', icon: f.icon, velo: f.power * 0.6, ctrl: f.field * 0.5, stam: f.speed * 0.6, brk: 15, traits: [] });
-  }
-  // 打順: 出塁型を上位、長打型を3〜5番に
-  bat.sort((a, b) => (b.meet + b.power) - (a.meet + a.power));
-  const order = [bat[3], bat[1], bat[0], bat[2], bat[4], bat[5], bat[6], bat[7]];
-  order.push({ name: pit[0].name, icon: pit[0].icon, meet: 22, power: 22, speed: 25, field: 30, traits: [], isPitcher: true });
+  while (order.length < 9) order.push({ name: '助っ人', icon: '👤', pos: '右', meet: 20, power: 20, speed: 20, field: 12, traits: [] });
+  // 守備力: ポジションの重要度で重み付けした平均（適性が低いと下がる）
+  let ws = 0, wsum = 0;
+  for (const b of order) { if (b.pos === '投') continue; const w = POS_WEIGHT[b.pos] || 1; ws += b.field * w; wsum += w; }
+  const def = ws / Math.max(1, wsum) + order.filter(b => b.traits.includes('wall')).length * 3 - order.filter(b => b.traits.includes('error')).length * 3;
+  const starter = ord.find(x => x.pos === '投');
+  const pit = (starter ? [starter.p] : []).concat(relievers(run)).map(toPit);
+  if (!pit.length) pit.push({ name: '助っ人(緊急登板)', icon: '👤', velo: 20, ctrl: 20, stam: 20, brk: 15, traits: [] });
   const spirit = run.players.reduce((a, p) => a + p.spirit, 0) / Math.max(1, run.players.length);
-  return { name: 'わが校', mine: true, order, pitchers: pit, spirit };
+  return { name: 'わが校', mine: true, order, pitchers: pit, spirit, def };
 }
 
 function buildRivalTeam(name, level) {
@@ -528,7 +752,9 @@ function simulateGame(home, away) {
   const state = teams.map(t => ({ bi: 0, pi: 0, bf: 0, runs: 0, hits: 0, line: [] }));
   const log = [];
   const def = t => {
-    const avg = t.order.reduce((a, b) => a + b.field, 0) / t.order.length;
+    if (t.def !== undefined) return t.def;
+    // 相手校は全員が本職ポジション（適性80相当）を守っている扱い
+    const avg = t.order.reduce((a, b) => a + b.field, 0) / t.order.length * aptFactor(80);
     const wall = t.order.filter(b => b.traits.includes('wall')).length * 3;
     const err = t.order.filter(b => b.traits.includes('error')).length * 3;
     return avg + wall - err;
@@ -731,12 +957,14 @@ function advanceWeek(run, meta) {
   return { kind: 'none' };
 }
 // 夏の大会の後に3年生が引退
-function graduate(run) {
+// 戻り値: { leaving: 引退した選手, added: 人数不足で自動入部した選手 }
+function graduate(run, meta) {
   const leaving = run.players.filter(p => p.grade >= 3);
   run.players = run.players.filter(p => p.grade < 3);
   // 引退した選手も周回の最後にドラフト登録できるよう記録しておく
   run.alumni = (run.alumni || []).concat(leaving);
-  return leaving;
+  const added = autoFill(run, meta);
+  return { leaving, added };
 }
 
 // ---------- ドラフト登録（周回をまたいだ引き継ぎ） ----------

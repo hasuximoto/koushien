@@ -1,6 +1,7 @@
 // ===== ぶんぐナイン 画面 =====
 let meta = loadMeta();
 let run = loadRun();
+if (run) migrateRun(run); // 以前のバージョンのセーブを新形式（全能力・守備適性・オーダー）に変換
 const app = document.getElementById('app');
 const ui = { view: 'title', tab: 'team', setup: null, lastGame: null, dexTab: 'players' };
 
@@ -12,6 +13,16 @@ const condIcon = c => ['😫', '😞', '😐', '🙂', '😆'][c + 2];
 const condName = c => ['絶不調', '不調', '普通', '好調', '絶好調'][c + 2];
 const letter = (v, lo, hi) => ['E', 'D', 'C', 'B', 'A', 'S'][clamp(Math.floor((v - lo) / (hi - lo) * 6), 0, 5)];
 const findP = uid => run.players.find(p => p.uid === uid);
+// 「野手・遊」「投手」「二刀流・投」のような表示
+const posText = p => `${roleLabel(p)}・${p.role === 'P' ? '投' : p.pos}`;
+// 守備適性の高いポジション上位 n 個（例: 遊A 二C 三D）
+const aptTop = (p, n = 3) => POSITIONS.slice().sort((a, b) => p.apt[b] - p.apt[a]).slice(0, n).map(pos => `${pos}${badge(p.apt[pos])}`).join(' ');
+// スタメンでの打順と守備位置（スタメン外なら null）
+function slotOf(p) {
+  if (!run || !run.order) return null;
+  const i = run.order.findIndex(s => s.uid === p.uid);
+  return i < 0 ? null : { no: i + 1, pos: run.order[i].pos };
+}
 function save() { if (run) saveRun(run); saveMeta(meta); }
 
 function toast(msg) {
@@ -45,6 +56,7 @@ function render() {
   else if (v === 'dex') renderDex();
   else if (v === 'history') renderHistory();
   else if (v === 'draft') renderDraft();
+  else if (v === 'order') renderOrder();
   window.scrollTo(0, 0);
 }
 function go(view) { ui.view = view; render(); }
@@ -74,7 +86,11 @@ function renderTitle() {
       <button class="ghost" data-act="settings">設定</button>
     </div>`;
   bind({
-    continue: () => go(run.phase === 'recruit' ? 'recruit' : run.phase === 'tournament' ? 'tour' : 'week'),
+    continue: async () => {
+      // 以前のバージョンのセーブで人数が足りていない場合はここで補充する
+      if (run.phase !== 'recruit') { const added = autoFill(run, meta); if (added.length) { save(); await showAutoJoined(added); } }
+      go(run.phase === 'recruit' ? 'recruit' : run.phase === 'tournament' ? 'tour' : 'week');
+    },
     new: async () => {
       if (run && !(await modal('<h3>進行中のデータがあります</h3><p>あたらしく始めると、いまの周回データは消えます。よろしいですか？</p>', [{ label: 'あたらしく始める', value: true, cls: 'primary' }, { label: 'やめる', value: false }]))) return;
       run = null; clearRun();
@@ -106,6 +122,9 @@ function showHowto() {
     <li><b>相性</b>：特定の組み合わせの選手がそろうと能力が上がります（下がる組み合わせもあります）。</li>
     <li><b>引退</b>：毎年、夏の大会が終わると3年生が引退します。4月には新入生を勧誘しましょう。</li>
   </ul>
+  <h3>📋 オーダーと二刀流</h3>
+  <p>全員が<b>野手能力と投手能力の両方</b>を持っています（本職でない側は伸びにくい）。両方高い選手は「二刀流」。投手も打席に立つので、打てる投手は上位打線に置けます。</p>
+  <p>ポジションごとに<b>守備適性</b>があり、適性50未満だと守備力が大きく下がります。適性はPで上げられるほか、守備・走塁練習で今のポジションの適性が少しずつ上がります（コンバート）。オーダーは「オーダー編集」で自由に変えられ、「おまかせ」なら適性を考えて自動で組みます。</p>
   <h3>🔁 周回</h3>
   <p>クリアするたびに周回数が増え、新しい選手・監督・高校が解放されます。もらったスターでアイテムが使えます。</p>
   <h3>🎖️ ドラフト登録</h3>
@@ -149,7 +168,9 @@ function renderSetup() {
 
 // ---------- 勧誘 ----------
 function statMini(p) {
-  return STAT_KEYS[p.role].map(k => `${STAT_LABEL[k].slice(0, 3)}${badge(p.s[k])}`).join(' ');
+  const f = `野手${badge(overallF(p))} ` + STAT_KEYS.F.map(k => `${STAT_LABEL[k].slice(0, 3)}${badge(p.s[k])}`).join(' ');
+  const pp = `投手${badge(overallP(p))} ` + STAT_KEYS.P.map(k => `${STAT_LABEL[k].slice(0, 3)}${badge(p.s[k])}`).join(' ');
+  return (p.role === 'P' ? [pp, f] : [f, pp]).join('<br>') + `<br>守備適性 ${aptTop(p)}`;
 }
 function traitTags(p) {
   return p.traits.map(k => `<span class="tag ${TRAITS[k].good ? 'good' : 'bad'}">${TRAITS[k].name}</span>`).join('');
@@ -161,7 +182,7 @@ function renderRecruit() {
   const cands = r.candidates.map(c => `
     <button class="choice ${r.chosen.includes(c.uid) ? 'sel' : ''}" data-cand="${c.uid}">
       <div class="cand"><div class="ic">${c.icon}</div>
-        <div><div class="t">${c.name}${genTag(c)} <span class="muted">${c.role === 'P' ? '投手' : c.pos + '手'}・成長${letter(c.grow, 0.8, 1.35)}・突破${letter(c.brk, 0.8, 1.35)}・すりへり${'●'.repeat(c.wear)}</span></div>
+        <div><div class="t">${c.name}${genTag(c)} <span class="muted">${posText(c)}・成長${letter(c.grow, 0.8, 1.35)}・突破${letter(c.brk, 0.8, 1.35)}・すりへり${'●'.repeat(c.wear)}</span></div>
           <div class="muted">${statMini(c)}</div><div class="traits">${traitTags(c)}</div></div>
         <div class="check">${r.chosen.includes(c.uid) ? '✓' : ''}</div></div>
     </button>`).join('');
@@ -169,7 +190,9 @@ function renderRecruit() {
     ${topbar()}
     <h2>🌸 ${run.year}年目 新入部員の勧誘</h2>
     <p class="muted">入部してもらう1年生をえらぼう。部員は最大${MAX_ROSTER}人。いまの部員 ${run.players.length}人＋えらんだ ${chosen.length}人。</p>
-    ${run.players.length ? `<details class="card"><summary>いまの部員（${run.players.length}人）</summary>${run.players.map(p => `<div>${p.icon} ${p.name}（${p.grade}年・${p.role === 'P' ? '投' : p.pos}）${badge(overall(p))}</div>`).join('')}</details>` : ''}
+    ${(() => { const s = shortage(run.players.concat(chosen)); return s.F + s.P ? `<p class="muted" style="color:var(--red)">このままだと試合の人数（9人）に${s.F ? `野手${s.F}人` : ''}${s.F && s.P ? '・' : ''}${s.P ? `投手${s.P}人` : ''}足りません。足りない分は能力の低い選手が自動で入部します。</p>` : ''; })()}
+    <p class="muted">※夏の大会のあとに3年生が引退します。引退で人数が足りなくなった場合も、能力の低い選手が自動で入部します。</p>
+    ${run.players.length ? `<details class="card"><summary>いまの部員（${run.players.length}人）</summary>${run.players.map(p => `<div>${p.icon} ${p.name}（${p.grade}年・${posText(p)}）${badge(overall(p))}</div>`).join('')}</details>` : ''}
     <div class="row wrap">
       <button class="small" data-act="scout" ${r.scouted || run.P < 80 ? 'disabled' : ''}>🔎 スカウト（80P）</button>
       ${legendScoutUnlocked(meta) ? `<button class="small" data-act="legend" ${r.legend || run.P < 200 ? 'disabled' : ''}>🌟 伝説のスカウト（200P）</button>` : ''}
@@ -187,8 +210,16 @@ function renderRecruit() {
   bind({
     scout: () => { doScout(run, meta, false); save(); renderRecruit(); toast('スカウトが3人の有望株を連れてきた！'); },
     legend: () => { doScout(run, meta, true); save(); renderRecruit(); toast('伝説のスカウトが逸材を連れてきた！'); },
-    done: () => { finishRecruit(run, meta); save(); go('week'); },
+    done: async () => { const added = finishRecruit(run, meta); save(); await showAutoJoined(added); go('week'); },
   });
+}
+
+// 人数不足で自動入部した選手の告知
+async function showAutoJoined(added) {
+  if (!added || !added.length) return;
+  await modal(`<h2>🙋 部員が足りない！</h2><p>試合に出られる人数（9人）に足りないため、次の選手が入部してくれた。</p>
+    <ul>${added.map(p => `<li>${p.icon}${p.name}（${posText(p)}）${badge(overall(p))}</li>`).join('')}</ul>
+    <p class="muted">能力は低めだけど、育てればきっと戦力になる！</p>`, [{ label: 'よろしく！', value: 1, cls: 'primary' }]);
 }
 
 // ---------- メイン（週） ----------
@@ -208,28 +239,39 @@ function playerRow(p, sel) {
   const low = p.tsuya < 30;
   return `<button class="prow ${p.worn ? 'worn' : ''} ${sel ? 'sel' : ''}" data-p="${p.uid}">
     <div class="ic">${p.icon}</div>
-    <div><div class="nm">${p.name}${genTag(p)} <span class="muted">${p.grade}年・${p.role === 'P' ? '投' : p.pos}</span></div>
-      <div class="sub"><span class="cond" title="${condName(p.cond)}">${condIcon(p.cond)}</span>
+    <div><div class="nm">${p.name}${genTag(p)} <span class="muted">${p.grade}年・${posText(p)}</span></div>
+      <div class="sub">${(() => { const s = slotOf(p); return s ? `<span class="tag good">${s.no}番 ${s.pos}</span>` : '<span class="tag">控え</span>'; })()}<span class="cond" title="${condName(p.cond)}">${condIcon(p.cond)}</span>
         ${p.worn ? '<span class="tag bad">ボロボロ</span>' : `<span class="bar ${low ? 'low' : ''}"><i style="width:${p.tsuya}%"></i></span>${low ? '<span class="tag bad">ツヤ注意</span>' : ''}`}
         ${p.awake ? '<span class="tag awake">覚醒中</span>' : ''}
         ${p.traits.length ? `<span>${p.traits.map(k => TRAITS[k].good ? '🔹' : '🔻').join('')}</span>` : ''}
       </div></div>
-    <div class="ranks">${STAT_KEYS[p.role].map(k => badge(p.s[k])).join('')}</div>
+    <div class="ranks" style="flex-direction:column;align-items:flex-end;gap:2px;font-size:11px">
+      <span>野手${badge(overallF(p))}</span><span>投手${badge(overallP(p))}</span></div>
   </button>`;
+}
+// スタメン一覧（週の画面・大会画面用）
+function orderSummary() {
+  const ord = orderPlayers(run);
+  return `<div class="card">
+    <div class="row"><b>スタメン</b><span class="muted">（${run.orderMode === 'manual' ? '手動' : 'おまかせ'}）</span><span class="spacer"></span><button class="small" data-act="order">📋 オーダー編集</button></div>
+    <div class="order-mini">${ord.map(({ p, pos }, i) => `<div><span class="muted">${i + 1}</span> <b>${pos}</b> ${p.icon}${p.name}${pos !== '投' && p.apt[pos] < 50 ? ' <span class="tag bad">不慣れ</span>' : ''}</div>`).join('')}</div>
+  </div>`;
 }
 function renderWeek() {
   const ne = nextEventInfo();
   const coach = coachOf(run);
-  const { starters, pitchers } = lineup(run);
   const comps = activeCompats(run);
-  const sorted = run.players.slice().sort((a, b) => (a.role === b.role ? overall(b) - overall(a) : a.role === 'P' ? -1 : 1));
+  // スタメン（打順順）→ 控え（総合順）
+  const order = orderPlayers(run).map(x => x.p);
+  const sorted = order.concat(run.players.filter(p => !order.includes(p)).sort((a, b) => overall(b) - overall(a)));
   app.innerHTML = `
     ${topbar()}
     <div class="next-event ${ne.weeks <= 2 ? 'urgent' : ''}"><span>🏟️ ${ne.text}</span><span>${ne.weeks > 0 ? `あと${ne.weeks}週` : 'まもなく'}</span></div>
     <div class="card">
       <div class="row"><b>チーム力 ${teamPower(run)}</b><span class="spacer"></span><span class="muted">${coach.icon} ${coach.name}</span></div>
-      <div class="muted">エース：${pitchers[0] ? pitchers[0].icon + pitchers[0].name : '<span style="color:var(--red)">投手なし！</span>'}｜野手 ${starters.length}/8人${comps.length ? `｜相性 ${comps.length}組` : ''}</div>
+      ${comps.length ? `<div class="muted">相性 ${comps.length}組 発動中</div>` : ''}
     </div>
+    ${orderSummary()}
     <h3>今週の練習</h3>
     <div class="practice-grid">
       ${PRACTICES.map(p => `<button data-practice="${p.id}"><span class="ic">${p.icon}</span>${p.name}<span class="d">${p.desc}</span></button>`).join('')}
@@ -239,7 +281,7 @@ function renderWeek() {
     <div class="plist">${sorted.map(p => playerRow(p)).join('')}</div>`;
   app.querySelectorAll('[data-practice]').forEach(el => el.onclick = () => doPractice(el.dataset.practice));
   app.querySelectorAll('[data-p]').forEach(el => el.onclick = () => showPlayer(+el.dataset.p));
-  bind({ compat: showCompats });
+  bind({ compat: showCompats, order: () => { ui.orderBack = 'week'; go('order'); } });
 }
 function bindTopMenu() {
   const m = app.querySelector('[data-act="menu"]');
@@ -263,20 +305,10 @@ function showCompats() {
 // ---------- 選手詳細 ----------
 async function showPlayer(uid) {
   const p = findP(uid);
-  const keys = STAT_KEYS[p.role];
   const cb = compatBonus(run, p);
-  const html = `
-    <div class="pd-head"><div class="ic">${p.icon}</div><div>
-      <h2 style="margin:0">${p.name}${genTag(p)}</h2>
-      <div class="muted">${p.grade}年・${p.role === 'P' ? '投手' : p.pos + '手'}｜成長力 ${letter(p.grow, 0.8, 1.35)}｜突破力 ${letter(p.brk, 0.8, 1.35)}｜すりへり ${'●'.repeat(p.wear)}${'○'.repeat(4 - p.wear)}</div>
-      <div>${condIcon(p.cond)} ${condName(p.cond)} ${p.awake ? `<span class="tag awake">覚醒中 あと${p.awake}週</span>` : ''} ${cb ? `<span class="tag ${cb > 0 ? 'good' : 'bad'}">相性 ${cb > 0 ? '+' : ''}${cb}</span>` : ''}</div>
-    </div></div>
-    <div class="card">
-      <div class="row"><b>ツヤ</b><span class="spacer"></span>${p.worn ? '<span class="tag bad">ボロボロ（成長しない）</span>' : `${fmt(p.tsuya)} / 100`}</div>
-      ${p.worn ? '' : `<div class="sbar" style="margin-top:4px"><i style="width:${p.tsuya}%;${p.tsuya < 30 ? 'background:var(--red)' : ''}"></i></div>
-      <div class="row" style="margin-top:8px"><span class="muted">メンテでツヤが全回復</span><span class="spacer"></span><button class="small" data-pa="maint" ${run.P < maintainCost(p) ? 'disabled' : ''}>🧴 メンテ ${maintainCost(p)}P</button></div>`}
-    </div>
-    <div class="card">
+  const slot = slotOf(p);
+  const statCard = (title, keys, ov) => `<div class="card">
+      <div class="row"><b>${title}</b> ${badge(ov)}<span class="spacer"></span>${(p.role === 'F') === (keys === STAT_KEYS.F) || p.twoWay ? '' : `<span class="muted">本職でないため伸び×${p.subGrow}</span>`}</div>
       ${keys.map(k => `<div class="stat-row">
         <span>${STAT_LABEL[k]}${k === 'velo' ? `<br><span class="muted">${veloKmh(p.s[k])}km/h</span>` : ''}</span>
         ${badge(p.s[k])}
@@ -284,6 +316,29 @@ async function showPlayer(uid) {
           <div class="muted" style="font-size:11px">${fmt(p.s[k])} / 限界 ${fmt(p.cap[k])}</div></div>
         <button class="small" data-lb="${k}" ${run.P < limitBreakCost(p, k) || p.cap[k] >= STAT_MAX ? 'disabled' : ''}>限界+5<br>${limitBreakCost(p, k)}P</button>
       </div>`).join('')}
+    </div>`;
+  const cards = [statCard('野手能力', STAT_KEYS.F, overallF(p)), statCard('投手能力', STAT_KEYS.P, overallP(p))];
+  if (p.role === 'P') cards.reverse();
+  const html = `
+    <div class="pd-head"><div class="ic">${p.icon}</div><div>
+      <h2 style="margin:0">${p.name}${genTag(p)}</h2>
+      <div class="muted">${p.grade}年・${posText(p)}｜${slot ? `スタメン ${slot.no}番・${POS_NAME[slot.pos]}` : '控え'}<br>成長力 ${letter(p.grow, 0.8, 1.35)}｜突破力 ${letter(p.brk, 0.8, 1.35)}｜すりへり ${'●'.repeat(p.wear)}${'○'.repeat(4 - p.wear)}</div>
+      <div>${condIcon(p.cond)} ${condName(p.cond)} ${p.awake ? `<span class="tag awake">覚醒中 あと${p.awake}週</span>` : ''} ${cb ? `<span class="tag ${cb > 0 ? 'good' : 'bad'}">相性 ${cb > 0 ? '+' : ''}${cb}</span>` : ''}</div>
+    </div></div>
+    <div class="card">
+      <div class="row"><b>ツヤ</b><span class="spacer"></span>${p.worn ? '<span class="tag bad">ボロボロ（成長しない）</span>' : `${fmt(p.tsuya)} / 100`}</div>
+      ${p.worn ? '' : `<div class="sbar" style="margin-top:4px"><i style="width:${p.tsuya}%;${p.tsuya < 30 ? 'background:var(--red)' : ''}"></i></div>
+      <div class="row" style="margin-top:8px"><span class="muted">メンテでツヤが全回復</span><span class="spacer"></span><button class="small" data-pa="maint" ${run.P < maintainCost(p) ? 'disabled' : ''}>🧴 メンテ ${maintainCost(p)}P</button></div>`}
+    </div>
+    ${cards.join('')}
+    <div class="card">
+      <div class="row"><b>守備適性</b><span class="spacer"></span><span class="muted">Pで+10／守備練習でも上がる</span></div>
+      <div class="apt-grid">${POSITIONS.map(pos => `<div class="apt ${slot && slot.pos === pos ? 'now' : ''}">
+        <div><b>${pos}</b> ${badge(p.apt[pos])}</div>
+        <div class="muted" style="font-size:11px">${fmt(p.apt[pos])}${p.apt[pos] < 50 ? '・不慣れ' : ''}</div>
+        <button class="small" data-apt="${pos}" ${run.P < aptUpCost(p, pos) || p.apt[pos] >= 100 ? 'disabled' : ''}>+10 ${aptUpCost(p, pos)}P</button>
+      </div>`).join('')}</div>
+      <div class="muted" style="font-size:12px;margin-top:4px">適性50未満のポジションは守備力が大きく下がります。上位3ポジションの適性は野手総合にも反映されます。</div>
     </div>
     <h3>特殊能力</h3>
     <div class="traits">${p.traits.length ? p.traits.map(k => `<span class="tag ${TRAITS[k].good ? 'good' : 'bad'}" title="${TRAITS[k].desc}">${TRAITS[k].name}：${TRAITS[k].desc}</span>`).join('') : '<span class="muted">なし</span>'}</div>
@@ -300,6 +355,61 @@ async function showPlayer(uid) {
   if (m) m.onclick = () => { if (maintain(run, p)) toast(`${p.name} がピカピカになった！`); refresh(); };
   box.querySelectorAll('[data-lb]').forEach(el => el.onclick = () => { if (limitBreak(run, p, el.dataset.lb)) toast(`${STAT_LABEL[el.dataset.lb]}の限界が上がった！`); refresh(); });
   box.querySelectorAll('[data-item]').forEach(el => el.onclick = () => { const r = useItem(run, meta, el.dataset.item, p); toast(r.msg); refresh(); });
+  box.querySelectorAll('[data-apt]').forEach(el => el.onclick = () => { if (aptUp(run, p, el.dataset.apt)) toast(`${POS_NAME[el.dataset.apt]}の適性が上がった！`); refresh(); });
+}
+
+// ---------- オーダー編集 ----------
+function renderOrder() {
+  const ord = orderPlayers(run);
+  const inOrder = new Set(ord.map(x => x.p.uid));
+  const rows = ord.map(({ p, pos }, i) => {
+    const fit = pos === '投' ? `投手${badge(overallP(p))}` : `適性${badge(p.apt[pos])}${p.apt[pos] < 50 ? '<span class="tag bad">不慣れ</span>' : ''}`;
+    return `<div class="order-row">
+      <div class="ob"><button class="small ghost" data-up="${i}" ${i === 0 ? 'disabled' : ''}>▲</button><button class="small ghost" data-down="${i}" ${i === ord.length - 1 ? 'disabled' : ''}>▼</button></div>
+      <div class="no">${i + 1}</div>
+      <button class="small pos-btn" data-pos="${i}">${pos}</button>
+      <button class="player-btn" data-pick="${i}"><span class="ic">${p.icon}</span><span><b>${p.name}</b> <span class="muted">${roleLabel(p)}</span><br>
+        <span class="muted" style="font-size:11px">ミ${badge(p.s.meet)} パ${badge(p.s.power)} 走${badge(p.s.speed)} ${fit}</span></span></button>
+    </div>`;
+  }).join('');
+  const bench = run.players.filter(p => !inOrder.has(p.uid)).sort((a, b) => overall(b) - overall(a));
+  app.innerHTML = `
+    ${topbar()}
+    <div class="row"><h2>📋 オーダー</h2><span class="spacer"></span><span class="muted">チーム力 <b>${teamPower(run)}</b></span></div>
+    <p class="muted">守備位置（左のボタン）や選手をタップして入れ替え。▲▼で打順を変更。投手も打席に立つので、打てる投手（二刀流）は上位打線にも置けます。</p>
+    <div class="row"><button class="small ${run.orderMode === 'manual' ? '' : 'primary'}" data-act="auto">🤖 おまかせにする</button><span class="muted">${run.orderMode === 'manual' ? '手動で編集中' : 'おまかせ中（自動で最適化）'}</span></div>
+    <div class="order-list">${rows}</div>
+    <h3>控え（${bench.length}人）</h3>
+    <div class="muted">${bench.map(p => `${p.icon}${p.name}（${roleLabel(p)}・野手${badge(overallF(p))} 投手${badge(overallP(p))}）`).join('<br>') || 'なし'}</div>
+    <p class="muted">※控えの投手能力のある選手は、試合で継投に使われます。</p>
+    <div class="sticky-bottom"><button class="primary" style="width:100%" data-act="back">決定</button></div>`;
+  const rerender = () => { save(); const y = window.scrollY; renderOrder(); window.scrollTo(0, y); };
+  app.querySelectorAll('[data-up]').forEach(el => el.onclick = () => { moveOrder(run, +el.dataset.up, -1); rerender(); });
+  app.querySelectorAll('[data-down]').forEach(el => el.onclick = () => { moveOrder(run, +el.dataset.down, 1); rerender(); });
+  app.querySelectorAll('[data-pos]').forEach(el => el.onclick = async () => {
+    const i = +el.dataset.pos;
+    const p = findP(run.order[i].uid);
+    const v = await modal(`<h3>${p.icon}${p.name} の守備位置</h3><p class="muted">選んだポジションの選手と入れ替わります。</p>`,
+      ORDER_POS.map(pos => ({ label: `${POS_NAME[pos]}（${pos}）　${pos === '投' ? '投手' + rankOf(overallP(p)) : '適性' + rankOf(p.apt[pos])}${run.order[i].pos === pos ? '　← いま' : ''}`, value: pos })).concat([{ label: 'やめる', value: null }]));
+    if (v) { setOrderPos(run, i, v); rerender(); }
+  });
+  app.querySelectorAll('[data-pick]').forEach(el => el.onclick = async () => {
+    const i = +el.dataset.pick;
+    const pos = run.order[i].pos;
+    // そのポジションへの向きが高い順
+    const cands = run.players.slice().sort((a, b) => posValue(b, pos) - posValue(a, pos));
+    const v = await modal(`<h3>${i + 1}番・${POS_NAME[pos]} に入れる選手</h3><p class="muted">スタメンの選手を選ぶと入れ替わります。</p>`,
+      cands.map(p => {
+        const s = slotOf(p);
+        const fit = pos === '投' ? `投手${rankOf(overallP(p))}` : `適性${rankOf(p.apt[pos])}`;
+        return { label: `${p.icon}${p.name}　${fit}・打撃${rankOf(batValue(p))}${s ? `　（${s.no}番${s.pos}）` : ''}${p.worn ? '　ボロボロ' : ''}`, value: p.uid };
+      }).concat([{ label: 'やめる', value: null }]));
+    if (v) { setOrderPlayer(run, i, v); rerender(); }
+  });
+  bind({
+    auto: () => { run.orderMode = 'auto'; rerender(); toast('おまかせオーダーにしました'); },
+    back: () => go(ui.orderBack || 'week'),
+  });
 }
 function renderWeekIfActive() { if (ui.view === 'week') { const y = window.scrollY; renderWeek(); bindTopMenu(); window.scrollTo(0, y); } }
 
@@ -517,18 +627,21 @@ function renderTour() {
       ? `<div class="card" style="text-align:center">${tour.won ? `<div class="result-big win">🏆 優勝！！</div><p>おめでとう！ 150P と人気を獲得！</p>` : `<p>${ROUND_NAMES[tour.round]}で敗退……。次こそは！</p>`}</div>
          <button class="primary" style="width:100%" data-act="end">大会を終える</button>`
       : `<button class="primary" style="width:100%" data-act="play">${ROUND_NAMES[tour.round]} vs ${opp}　プレイボール！</button>`}
+    ${tour.over ? '' : orderSummary()}
     <h3>部員の調子</h3>
     <div class="plist">${run.players.slice().sort((a, b) => overall(b) - overall(a)).map(p => playerRow(p)).join('')}</div>`;
   app.querySelectorAll('[data-p]').forEach(el => el.onclick = () => showPlayer(+el.dataset.p));
   bind({
     play: () => { ui.lastGame = playTournamentGame(run); save(); render(); },
+    order: () => { ui.orderBack = 'tour'; go('order'); },
     end: async () => {
       const summer = tour.name.includes('夏');
       finishTournament(run);
       ui.lastGame = null;
       if (summer && run.year < 3) {
-        const leaving = graduate(run);
-        if (leaving.length) await modal(`<h2>🎓 3年生の引退</h2><p>夏の大会を最後に、3年生が引退します。おつかれさま！</p><ul>${leaving.map(p => `<li>${p.icon}${p.name} ${badge(overall(p))}</li>`).join('')}</ul>${run.players.filter(p => p.role === 'P').length ? '' : '<p style="color:var(--red)">⚠️ 投手がいなくなった！ 次の大会は野手が緊急登板します。</p>'}`, [{ label: 'ありがとう！', value: 1, cls: 'primary' }]);
+        const { leaving, added } = graduate(run, meta);
+        if (leaving.length) await modal(`<h2>🎓 3年生の引退</h2><p>夏の大会を最後に、3年生が引退します。おつかれさま！</p><ul>${leaving.map(p => `<li>${p.icon}${p.name} ${badge(overall(p))}</li>`).join('')}</ul>`, [{ label: 'ありがとう！', value: 1, cls: 'primary' }]);
+        await showAutoJoined(added);
       }
       save();
       if (run.year === 3 && run.tIndex >= TOURNAMENTS.length) return showFinal();
@@ -571,7 +684,7 @@ function renderDraft() {
     const lost = old ? old.traits.filter(k => !c.traits.includes(k)) : [];
     return `<button class="choice ${sel ? 'sel' : ''}" data-dc="${c.uid}">
       <div class="cand"><div class="ic">${c.icon}</div>
-        <div><div class="t">${c.name}${genTag(c)} ${badge(overall(c))} <span class="muted">${c.grade}年・${c.role === 'P' ? '投手' : c.pos + '手'}</span></div>
+        <div><div class="t">${c.name}${genTag(c)} ${badge(overall(c))} <span class="muted">${c.grade}年・${posText(c)}</span></div>
           <div class="traits">${traitTags(c) || '<span class="muted">特殊能力なし</span>'}</div>
           <div class="muted">${old ? `登録済み（${old.gen}世代目）→ <b>${old.gen + 1}世代目</b>に上書き${lost.length ? `<br><span style="color:var(--red)">消える能力：${lost.map(k => TRAITS[k].name).join('、')}</span>` : ''}` : '新規登録 → 1世代目'}</div>
         </div>
@@ -622,7 +735,7 @@ function renderDex() {
     ? `<p class="muted">出会った選手 ${Object.keys(meta.seen).length} / ${PLAYER_TEMPLATES.length}</p>
        <div class="dex">${PLAYER_TEMPLATES.map(t => {
         const unlocked = t.unlock <= meta.runs, seen = meta.seen[t.id];
-        return `<div class="${seen ? '' : 'locked'}"><span class="ic">${seen ? t.icon : '❔'}</span>${seen ? t.name : unlocked ? '未遭遇' : `${t.unlock}周で解放`}<br><span class="muted">${seen ? (t.role === 'P' ? '投手' : t.pos + '手') + '・★' + t.tier : ''}</span></div>`;
+        return `<div class="${seen ? '' : 'locked'}"><span class="ic">${seen ? t.icon : '❔'}</span>${seen ? t.name : unlocked ? '未遭遇' : `${t.unlock}周で解放`}<br><span class="muted">${seen ? (t.style || (t.role === 'P' ? '投手' : t.pos + '手')) + '・★' + t.tier : ''}</span></div>`;
       }).join('')}</div>`
     : `<p class="muted">見つけた相性 ${Object.keys(meta.compats).length} / ${COMPATS.length}</p>
        ${COMPATS.map(c => meta.compats[compatKey(c)]

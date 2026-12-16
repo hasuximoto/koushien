@@ -43,8 +43,31 @@ const PLAYER_TEMPLATES_RAW = [
   ['scroll', 'まきもの', '📜', 'P', '投', 4, 52, 52, 50, 56, 1.05, 1.15, 2, ['kshot', 'pinch_p'], 10],
   ['inkstone', 'すずり', '🪨', 'F', '捕', 4, 50, 54, 30, 56, 1.0, 1.2, 1, ['wall', 'clutch'], 12],
   ['quill', 'はねペン', '🪶', 'P', '投', 4, 60, 46, 44, 54, 1.1, 1.1, 3, ['nobi', 'kshot'], 15],
+  ['nib', 'つけペン', '✒️', 'P', '投', 3, 50, 44, 44, 46, 1.05, 1.1, 2, ['nobi'], 11],
+  ['kakizome', 'かきぞめ', '📝', 'F', '右', 3, 46, 52, 40, 38, 1.05, 1.1, 3, ['slugger'], 13],
   ['trophy', 'でんせつのぶんちん', '🏆', 'F', '中', 4, 58, 58, 52, 54, 1.1, 1.2, 1, ['slugger', 'chance', 'speedster'], 20],
 ];
+
+// メインでない側の能力（二刀流・準二刀流）。[a,b,c,d, 種別]
+// 投手メインなら野手能力(ミート,パワー,走力,守備)、野手メインなら投手能力(球速,コントロール,スタミナ,変化球)
+// 指定のない選手は、メインでない側の能力が低め（自動生成）になる
+const SUB_STATS = {
+  crayon: [32, 30, 34, 26, '準二刀流'],
+  brush: [34, 40, 30, 30, '準二刀流'],
+  scissors: [38, 30, 34, 30, '準二刀流'],
+  postbox: [30, 50, 26, 30, '準二刀流'],
+  quill: [48, 40, 46, 40, '準二刀流'],
+  nib: [46, 50, 40, 40, '二刀流'],
+  kakizome: [52, 40, 44, 40, '二刀流'],
+  trophy: [50, 50, 50, 50, '二刀流'],
+};
+
+// 守備位置（投手は別枠）
+const POSITIONS = ['捕', '一', '二', '三', '遊', '左', '中', '右'];
+const POS_NAME = { 投: '投手', 捕: '捕手', 一: '一塁手', 二: '二塁手', 三: '三塁手', 遊: '遊撃手', 左: '左翼手', 中: '中堅手', 右: '右翼手' };
+const POS_GROUP = { 捕: 'C', 一: 'IF', 二: 'IF', 三: 'IF', 遊: 'IF', 左: 'OF', 中: 'OF', 右: 'OF' };
+// 守備の重要度（チームの守備力を計算するときの重み）
+const POS_WEIGHT = { 捕: 1.3, 一: 0.8, 二: 1.1, 三: 1.0, 遊: 1.25, 左: 0.85, 中: 1.15, 右: 0.9 };
 
 const PLAYER_TEMPLATES = PLAYER_TEMPLATES_RAW.map(r => ({
   id: r[0], name: r[1], icon: r[2], role: r[3], pos: r[4], tier: r[5],
@@ -52,6 +75,8 @@ const PLAYER_TEMPLATES = PLAYER_TEMPLATES_RAW.map(r => ({
     ? { meet: r[6], power: r[7], speed: r[8], field: r[9] }
     : { velo: r[6], ctrl: r[7], stam: r[8], brk: r[9] },
   grow: r[10], brk: r[11], wear: r[12], traits: r[13], unlock: r[14],
+  sub: SUB_STATS[r[0]] ? SUB_STATS[r[0]].slice(0, 4) : null,
+  style: SUB_STATS[r[0]] ? SUB_STATS[r[0]][4] : null,
 }));
 
 const STAT_KEYS = { F: ['meet', 'power', 'speed', 'field'], P: ['velo', 'ctrl', 'stam', 'brk'] };
@@ -171,7 +196,9 @@ const UNLOCK_MESSAGES = [
   { runs: 8, text: '新選手「キーボード」が登場！ 鬼の朱肉監督が解放！' },
   { runs: 9, text: '新選手「プリンター」が登場！' },
   { runs: 10, text: '幻の投手「まきもの」が登場！' },
+  { runs: 11, text: '二刀流「つけペン」が登場！' },
   { runs: 12, text: '伝説の捕手「すずり」が登場！' },
+  { runs: 13, text: '二刀流スラッガー「かきぞめ」が登場！' },
   { runs: 15, text: '天才投手「はねペン」が登場！' },
   { runs: 20, text: '「でんせつのぶんちん」が登場……！' },
 ];
