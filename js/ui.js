@@ -14,11 +14,17 @@ const condIcon = c => ['😫', '😞', '😐', '🙂', '😆'][c + 2];
 const condName = c => ['絶不調', '不調', '普通', '好調', '絶好調'][c + 2];
 const findP = uid => run.players.find(p => p.uid === uid);
 const tmpl = id => PLAYER_TEMPLATES.find(x => x.id === id);
-const posText = p => `${roleLabel(p)}・${p.role === 'P' ? '投' : p.pos}`;
-const aptTop = (p, n = 3) => POSITIONS.slice().sort((a, b) => p.apt[b] - p.apt[a]).slice(0, n).map(pos => `${pos}${badge(p.apt[pos])}`).join(' ');
+const posText = p => roleLabel(p);
+const aptTop = (p, n = 3) => POSITIONS.slice().sort((a, b) => p.apt[b] - p.apt[a]).slice(0, n).map(pos => `${POS_NAME[pos]}${badge(p.apt[pos])}`).join(' ');
 const genTag = p => (p.gen ? ` <span class="tag awake" title="ドラフト登録${p.gen}世代目">🎖️${p.gen}</span>` : '');
 const traitTag = t => `<span class="tag tr-${t.tier}" title="${t.desc}">${t.name}</span>`;
-const traitTags = p => traitList(p).map(traitTag).join('');
+// 特殊能力を分類ごとにまとめる（本職の分類を先に）
+function traitGroups(p) {
+  const order = p.role === 'P' ? ['P', 'F', '*'] : ['F', 'P', '*'];
+  const list = traitList(p);
+  return order.map(cat => ({ cat, list: list.filter(t => TRAIT_FAMILIES[t.fam].role === cat) })).filter(g => g.list.length);
+}
+const traitTags = p => traitGroups(p).map(g => `<span class="trg"><i class="trg-l c-${g.cat === '*' ? 'A' : g.cat}" title="${TRAIT_CAT[g.cat].label}">${TRAIT_CAT[g.cat].short}</i>${g.list.map(traitTag).join('')}</span>`).join('');
 const effText = eff => Object.entries(eff).map(([k, v]) => `${STAT_LABEL[k] || SUB_LABEL[k]}${v > 0 ? '+' : ''}${v}`).join('、');
 function slotOf(p) {
   if (!run || !run.order) return null;
@@ -135,7 +141,7 @@ function showHowto() {
   <ul>
     <li><b>基礎能力14種</b>：ミート・パワー・走力・肩力・守備力・捕球／球速・コントロール・スタミナ・球種5種。全員が野手と投手の両方の能力を持ちます。</li>
     <li><b>サブ能力7種</b>：成長力・覚醒力・突破力・安定感・チームスピリット・くさりにくさ・うん。</li>
-    <li><b>特殊能力</b>は ×→△→○→◎→<span class="tag tr-gold">金</span>→<span class="tag tr-rainbow">虹</span> と段階が上がります。</li>
+    <li><b>特殊能力</b>は ×→△→○→◎→<span class="tag tr-gold">金</span>→<span class="tag tr-rainbow">虹</span> と段階が上がります。どの選手もすべての特殊能力を覚えられ、<span class="trg-l c-F">打</span>は打席・守備、<span class="trg-l c-P">投</span>は登板したとき、<span class="trg-l c-A">共</span>はいつでも効きます。</li>
     <li><b>限界突破</b>（1能力4回まで）や守備適性アップのPは、突破力が高いほど安くなります。チーム → 部員の<b>一括限界突破</b>・<b>くさりかけ一括直し</b>でまとめて強化できます。</li>
     <li><b>ツヤ</b>が0になるとボロボロで成長しません。早めにメンテを。</li>
   </ul>
@@ -290,7 +296,7 @@ function playerRow(p) {
   return `<button class="prow ${p.worn ? 'worn' : ''}" data-p="${p.uid}">
     <div class="ic">${p.icon}</div>
     <div><div class="nm">${p.name}${genTag(p)} <span class="muted">${p.grade}年・${posText(p)}</span></div>
-      <div class="sub">${s ? `<span class="tag good">${s.no}番 ${s.pos}</span>` : '<span class="tag">控え</span>'}<span class="cond" title="${condName(p.cond)}">${condIcon(p.cond)}</span>
+      <div class="sub">${s ? `<span class="tag good">${s.no}番 ${POS_NAME[s.pos]}</span>` : '<span class="tag">控え</span>'}<span class="cond" title="${condName(p.cond)}">${condIcon(p.cond)}</span>
         ${p.worn ? '<span class="tag bad">ボロボロ</span>' : `<span class="bar ${low ? 'low' : ''}"><i style="width:${p.tsuya}%"></i></span>${low ? '<span class="tag bad">ツヤ注意</span>' : ''}`}
         ${p.awake ? '<span class="tag awake">覚醒中</span>' : ''}
         ${(() => { const n = p.worn ? 0 : breakableKeys(p).length; return n ? `<span class="tag cap" title="限界突破できる能力の数">限界${n}</span>` : ''; })()}
@@ -304,7 +310,7 @@ function orderSummary() {
   const ord = orderPlayers(run);
   return `<div class="card">
     <div class="row"><b>スタメン</b><span class="muted">（${run.orderMode === 'manual' ? '手動' : 'おまかせ'}）</span><span class="spacer"></span><button class="small" data-act="order">📋 オーダー編集</button></div>
-    <div class="order-mini">${ord.map(({ p, pos }, i) => `<div><span class="muted">${i + 1}</span> <b>${pos}</b> ${p.icon}${p.name}${pos !== '投' && p.apt[pos] < 50 ? ' <span class="tag bad">不慣れ</span>' : ''}</div>`).join('')}</div>
+    <div class="order-mini">${ord.map(({ p, pos }, i) => `<div><span class="muted">${i + 1}</span> <b>${POS_NAME[pos]}</b> ${p.icon}${p.name}${pos !== '投' && p.apt[pos] < 50 ? ' <span class="tag bad">不慣れ</span>' : ''}</div>`).join('')}</div>
   </div>`;
 }
 function practiceButton(pr) {
@@ -568,7 +574,7 @@ function showPlayer(uid, tab) {
     ${unlearned.length ? `<p class="muted note">未習得の球種：${unlearned.map(k => STAT_LABEL[k]).join('・')}（変化球練習で覚えることがあります）</p>` : ''}${subNote('P')}`;
   panes.D = `
     <div class="apt-grid">${POSITIONS.map(pos => `<div class="apt ${slot && slot.pos === pos ? 'now' : ''} ${p.apt[pos] < 50 ? 'weak' : ''}">
-      <div class="apt-h"><b>${pos}</b>${badge(p.apt[pos])}</div>
+      <div class="apt-h"><b>${POS_NAME[pos]}</b>${badge(p.apt[pos])}</div>
       <small class="muted">${fmt(p.apt[pos])}${slot && slot.pos === pos ? '・いま' : ''}</small>
       <button class="small" data-apt="${pos}" ${run.P < aptUpCost(p, pos, run) || p.apt[pos] >= 100 ? 'disabled' : ''}>+10<small>${aptUpCost(p, pos, run)}P</small></button>
     </div>`).join('')}</div>
@@ -576,7 +582,7 @@ function showPlayer(uid, tab) {
   const trs = traitList(p);
   panes.T = `
     <div class="sec-h">特殊能力</div>
-    <div class="trait-grid">${trs.length ? trs.map(t => `<div class="trait tr-${t.tier}"><b>${t.name}</b><span>${t.desc}</span></div>`).join('') : '<span class="muted">なし</span>'}</div>
+    <div class="trait-box">${trs.length ? traitGroups(p).map(g => `<div class="trait-cat"><span class="trg-l c-${g.cat === '*' ? 'A' : g.cat}">${TRAIT_CAT[g.cat].short}</span><b>${TRAIT_CAT[g.cat].label}</b><small class="muted">${TRAIT_CAT[g.cat].when}</small></div><div class="trait-grid">${g.list.map(t => `<div class="trait tr-${t.tier}"><b>${t.name}</b><span>${t.desc}</span></div>`).join('')}</div>`).join('') : '<span class="muted">なし</span>'}</div>
     <div class="sec-h">サブ能力</div>
     <div class="sub-grid">${SUB_KEYS.map(k => { const v = subv(run, p, k), bonus = v - p.sub[k]; return `<div title="${SUB_DESC[k]}"><span>${k === 'spirit' ? 'スピリット' : SUB_LABEL[k]}</span>${badge(v)}${bonus ? `<small class="${bonus > 0 ? 'cg' : 'cb'}">${bonus > 0 ? '+' : ''}${Math.round(bonus)}</small>` : ''}</div>`; }).join('')}</div>
     <div class="sec-h">アイテム <span class="muted">（所持 ⭐${meta.stars}）</span></div>
@@ -589,7 +595,7 @@ function showPlayer(uid, tab) {
       <div class="pd-head">
         <button class="nav" data-nav="-1" ${idx <= 0 ? 'disabled' : ''} aria-label="前の選手">◀</button>
         <div class="ic">${p.icon}</div>
-        <div class="pd-name"><b>${p.name}${genTag(p)}</b><small class="muted">${p.grade}年・${posText(p)}｜${slot ? `${slot.no}番 ${slot.pos}` : '控え'}</small></div>
+        <div class="pd-name"><b>${p.name}${genTag(p)}</b><small class="muted">${p.grade}年・${posText(p)}｜${slot ? `${slot.no}番 ${POS_NAME[slot.pos]}` : '控え'}</small></div>
         <button class="nav" data-nav="1" ${idx >= list.length - 1 ? 'disabled' : ''} aria-label="次の選手">▶</button>
         <button class="close" data-pa="close" aria-label="閉じる">✕</button>
       </div>
@@ -641,7 +647,7 @@ VIEWS.order = function renderOrder() {
     return `<div class="order-row">
       <div class="ob"><button class="small ghost" data-up="${i}" ${i === 0 ? 'disabled' : ''}>▲</button><button class="small ghost" data-down="${i}" ${i === ord.length - 1 ? 'disabled' : ''}>▼</button></div>
       <div class="no">${i + 1}</div>
-      <button class="small pos-btn" data-pos="${i}">${pos}</button>
+      <button class="small pos-btn" data-pos="${i}">${POS_NAME[pos]}</button>
       <button class="player-btn" data-pick="${i}"><span class="ic">${p.icon}</span><span><b>${p.name}</b> <span class="muted">${roleLabel(p)}</span><br>
         <span class="muted" style="font-size:11px">ミ${badge(p.s.meet)} パ${badge(p.s.power)} 走${badge(p.s.speed)} ${fit}</span></span></button>
     </div>`;
@@ -666,7 +672,7 @@ VIEWS.order = function renderOrder() {
     const i = +el.dataset.pos;
     const p = findP(run.order[i].uid);
     const v = await modal(`<h3>${p.icon}${p.name} の守備位置</h3><p class="muted">選んだポジションの選手と入れ替わります。</p>`,
-      ORDER_POS.map(pos => ({ label: `${POS_NAME[pos]}（${pos}）　${pos === '投' ? '投手' + rankOf(overallP(p)) : '適性' + rankOf(p.apt[pos])}${run.order[i].pos === pos ? '　← いま' : ''}`, value: pos })).concat([{ label: 'やめる', value: null }]));
+      ORDER_POS.map(pos => ({ label: `${POS_NAME[pos]}　${pos === '投' ? '投手' + rankOf(overallP(p)) : '適性' + rankOf(p.apt[pos])}${run.order[i].pos === pos ? '　← いま' : ''}`, value: pos })).concat([{ label: 'やめる', value: null }]));
     if (v) { setOrderPos(run, i, v); rerender(); }
   });
   app.querySelectorAll('[data-pick]').forEach(el => el.onclick = async () => {
@@ -677,7 +683,7 @@ VIEWS.order = function renderOrder() {
       cands.map(p => {
         const s = slotOf(p);
         const fit = pos === '投' ? `投手${rankOf(overallP(p))}` : `適性${rankOf(p.apt[pos])}`;
-        return { label: `${p.icon}${p.name}　${fit}・打撃${rankOf(batValue(p))}${s ? `　（${s.no}番${s.pos}）` : ''}${p.worn ? '　ボロボロ' : ''}`, value: p.uid };
+        return { label: `${p.icon}${p.name}　${fit}・打撃${rankOf(batValue(p))}${s ? `　（${s.no}番 ${POS_NAME[s.pos]}）` : ''}${p.worn ? '　ボロボロ' : ''}`, value: p.uid };
       }).concat([{ label: 'やめる', value: null }]));
     if (v) { setOrderPlayer(run, i, v); rerender(); }
   });
@@ -1029,7 +1035,7 @@ VIEWS.dex = function renderDex() {
   if (tab === 'players') body = `<div class="dex">${PLAYER_TEMPLATES.map(t => {
     const seen = d.players[t.id], unlocked = t.unlock <= meta.runs;
     const gen = meta.draft[t.id] ? meta.draft[t.id].gen : 0;
-    return `<div class="${seen ? 'tap' : 'locked'}" ${seen ? `data-tpl="${t.id}"` : ''}>${gen ? `<i class="dgen">🎖️${gen}</i>` : ''}<span class="ic">${seen ? t.icon : '❔'}</span>${seen ? t.name : unlocked ? '未遭遇' : `${t.unlock}周で解放`}<br><span class="muted">${seen ? (t.style || (t.role === 'P' ? '投手' : t.pos + '手')) + '・★' + t.tier : ''}</span></div>`;
+    return `<div class="${seen ? 'tap' : 'locked'}" ${seen ? `data-tpl="${t.id}"` : ''}>${gen ? `<i class="dgen">🎖️${gen}</i>` : ''}<span class="ic">${seen ? t.icon : '❔'}</span>${seen ? t.name : unlocked ? '未遭遇' : `${t.unlock}周で解放`}<br><span class="muted">${seen ? (t.style || (t.role === 'P' ? '投手' : '野手')) + '・★' + t.tier : ''}</span></div>`;
   }).join('')}</div>`;
   else if (tab === 'coaches' || tab === 'managers') {
     const list = tab === 'coaches' ? COACHES : MANAGERS;
@@ -1040,7 +1046,7 @@ VIEWS.dex = function renderDex() {
     ? `<div class="card compat-card tier-${c.tier}"><div class="row"><b>${c.name}</b><span class="tag tr-${c.tier === 'blue' ? 'good' : c.tier}">${COMPAT_TIER_NAME[c.tier]}</span><span class="muted" style="font-size:12px">${c.need === 'all' ? '全員必須' : `${c.need || 2}人以上`}</span></div>
        <div style="font-size:13px">${c.members.map(nameOf).join('・')}</div><div class="muted" style="font-size:12px">${effText(c.eff)}</div></div>`
     : `<div class="card muted">？？？ ── <span class="tag tr-${c.tier === 'blue' ? 'good' : c.tier}">${COMPAT_TIER_NAME[c.tier]}</span> 選手の組み合わせを試して見つけよう</div>`).join('');
-  else if (tab === 'traits') body = Object.entries(TRAIT_FAMILIES).map(([f, fam]) => `<div class="card"><div class="muted" style="font-size:12px">${fam.desc}</div><div class="traits">${Object.keys(fam.names).map(Number).sort((a, b) => a - b).map(lv => d.traits[`${f}:${lv}`] ? `<span class="tag tr-${traitTier(lv)}">${fam.names[lv]}</span>` : '<span class="tag">？？？</span>').join('')}</div></div>`).join('');
+  else if (tab === 'traits') body = ['F', 'P', '*'].map(cat => `<div class="trait-cat"><span class="trg-l c-${cat === '*' ? 'A' : cat}">${TRAIT_CAT[cat].short}</span><b>${TRAIT_CAT[cat].label}</b><small class="muted">${TRAIT_CAT[cat].when}</small></div>` + Object.entries(TRAIT_FAMILIES).filter(([, fam]) => fam.role === cat).map(([f, fam]) => `<div class="card"><div class="muted" style="font-size:12px">${fam.desc}</div><div class="traits">${Object.keys(fam.names).map(Number).sort((a, b) => a - b).map(lv => d.traits[`${f}:${lv}`] ? `<span class="tag tr-${traitTier(lv)}">${fam.names[lv]}</span>` : '<span class="tag">？？？</span>').join('')}</div></div>`).join('')).join('');
   else if (tab === 'events') body = `<div class="ev-list">${EVENT_IDS().map(id => `<div class="${d.events[id] ? '' : 'locked'}">${d.events[id] ? eventTitle(id) : '？？？'}</div>`).join('')}</div>`;
   else {
     const dl = Object.entries(meta.draft || {}).sort((a, b) => b[1].gen - a[1].gen || b[1].ovr - a[1].ovr);
@@ -1081,7 +1087,7 @@ function showDraftCompare(c) {
     const better = b > a;
     return `<li class="${better ? 'cg' : 'cb'}">${a ? traitName(f, a) : 'なし'} → ${b ? traitName(f, b) : 'なし'}</li>`;
   }).filter(Boolean);
-  const trTags = tr => traitList({ tr }).map(traitTag).join('') || '<span class="muted">なし</span>';
+  const trTags = tr => traitTags({ tr, role: c.role }) || '<span class="muted">なし</span>';
   modal(`
     <button class="dd-close" data-mi="0" aria-label="とじる">✕</button><div class="tp-head"><span class="ic">${c.icon}</span><div><h2 style="margin:0">${c.name}</h2>
       <div class="muted">${c.grade}年・${posText(c)}・総合${badge(overall(c))}　${old ? `🎖️${old.gen}世代目 → <b>${old.gen + 1}世代目</b>` : '新規登録 → <b>1世代目</b>'}</div></div></div>
@@ -1163,11 +1169,11 @@ function showTemplate(id) {
   const section = (title, keys) => `<tr class="sec"><th colspan="4">${title}</th></tr>${keys.map(row).join('')}`;
   const sections = [section('野手能力', STAT_KEYS.F), section('投手能力', STAT_KEYS.P)];
   if (t.role === 'P') sections.reverse();
-  const trTags = tr => traitList({ tr }).map(traitTag).join('') || '<span class="muted">なし</span>';
+  const trTags = tr => traitTags({ tr, role: t.role }) || '<span class="muted">なし</span>';
   const pitchNone = t.role === 'P' || t.sub ? PITCH_KEYS.filter(k => !pf.stat[k]).map(k => STAT_LABEL[k]) : [];
   modal(`
     <div class="tp-head"><span class="ic">${t.icon}</span><div><h2 style="margin:0">${t.name}${pf.gen ? ` <span class="tag awake">🎖️${pf.gen}世代目</span>` : ''}</h2>
-      <div class="muted">${t.style || (t.role === 'P' ? '投手' : POS_NAME[t.pos])}・★${t.tier}${t.unlock ? `・${t.unlock}周で解放` : ''}</div></div></div>
+      <div class="muted">${t.style || (t.role === 'P' ? '投手' : '野手')}・★${t.tier}${t.unlock ? `・${t.unlock}周で解放` : ''}</div></div></div>
     <p class="muted" style="font-size:12px">1年生が入部希望で入ってくるときの目安です（実際は個体差やスカウトの種類で上下します）。<br>
       ${pf.gen ? `ドラフト登録${pf.gen}世代目なので、本職の初期能力と限界が<b>+${pf.db}</b>されています。` : 'まだドラフト登録されていないので、初期＝現在です。'}</p>
     <table class="tp-table">

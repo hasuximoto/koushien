@@ -125,7 +125,7 @@ const STORIES = {
       { label: '練習相手になってもらう', apply: run => { run.players.forEach(p => { if (!p.worn) p.s.meet = Math.min(p.cap.meet, p.s.meet + 1); }); return '全員のミートが少し上がった。'; } },
       { label: 'そっとしておく', apply: run => { run.players.forEach(p => { p.sub.spirit = Math.min(100, p.sub.spirit + 2); }); return 'チームスピリットが少し上がった。'; } },
     ] },
-    { title: '女子ソフト部、誕生', text: m => `${m.icon}${m.name}の働きかけで、女子ソフト部が誕生した！ 兼任マネージャーとして残ってくれるらしい。`, apply: run => { run.players.forEach(p => { p.sub.spirit = Math.min(100, p.sub.spirit + 8); p.sub.grow = Math.min(100, p.sub.grow + 4); }); run.P += 500; const p = run.players.slice().sort((a, b) => overallF(b) - overallF(a))[0]; const r = raiseTrait(p, 'clutch', { force: true }); return `全員のチームスピリットと成長力が上がり、500Pを獲得！<br>${p.icon}${p.name} は「${trName(r) || '終盤○'}」になった！`; } },
+    { title: '女子ソフト部、誕生', text: m => `${m.icon}${m.name}の働きかけで、女子ソフト部が誕生した！ 兼任マネージャーとして残ってくれるらしい。`, apply: run => { run.players.forEach(p => { p.sub.spirit = Math.min(100, p.sub.spirit + 8); p.sub.grow = Math.min(100, p.sub.grow + 4); }); run.P += 500; const p = run.players.filter(x => famAllowed(x, 'clutch')).sort((a, b) => overallF(b) - overallF(a))[0]; if (!p) return '全員のチームスピリットと成長力が上がり、500Pを獲得！'; const r = raiseTrait(p, 'clutch', { force: true }); return `全員のチームスピリットと成長力が上がり、500Pを獲得！<br>${p.icon}${p.name} は「${trName(r) || '終盤○'}」になった！`; } },
   ],
   drone: [
     { title: 'カメラさんの偵察', text: m => `${m.icon}${m.name}が他校の練習をこっそり撮影してきた。`, apply: run => { run.P += 120; return '偵察データが高く売れた（？）。120Pを獲得。'; } },
@@ -135,7 +135,7 @@ const STORIES = {
   grip: [
     { title: 'キャップさんの握り講座', text: m => `${m.icon}${m.name}が変化球の握りを教えてくれた。`, apply: run => { const p = run.players.slice().sort((a, b) => overallP(b) - overallP(a))[0]; for (const k of learnedPitches(p)) p.s[k] = Math.min(p.cap[k], p.s[k] + 3); return `${p.icon}${p.name} の変化球が上がった。`; } },
     { title: 'キャップさんとキャッチボール', text: m => `${m.icon}${m.name}とのキャッチボールで、新しい変化球のヒントをつかんだ！`, apply: run => { const p = run.players.slice().sort((a, b) => overallP(b) - overallP(a))[0]; const k = PITCH_KEYS.find(k => !(p.s[k] > 0)); if (k) { p.s[k] = 30; p.cap[k] = 75; return `${p.icon}${p.name} は${STAL(k)}を覚えた！`; } p.s.ctrl = Math.min(p.cap.ctrl, p.s.ctrl + 5); return `${p.icon}${p.name} のコントロールが上がった！`; } },
-    { title: '魔球の完成', text: m => `${m.icon}${m.name}「これが、わたしの考えた最強の握りです！」`, apply: run => { const opened = unlockSpecial(run, 'legendpit'); const p = run.players.slice().sort((a, b) => overallP(b) - overallP(a))[0]; const r = raiseTrait(p, 'nobi', { force: true }); return `${p.icon}${p.name} は「${trName(r) || 'ノビ○'}」になった！` + (opened ? '<br>特別練習「伝説の投球指導」が使えるようになった！' : ''); } },
+    { title: '魔球の完成', text: m => `${m.icon}${m.name}「これが、わたしの考えた最強の握りです！」`, apply: run => { const opened = unlockSpecial(run, 'legendpit'); const p = run.players.filter(x => famAllowed(x, 'nobi')).sort((a, b) => overallP(b) - overallP(a))[0]; if (!p) return opened ? '特別練習「伝説の投球指導」が使えるようになった！' : 'ひらめきは形にならなかった……'; const r = raiseTrait(p, 'nobi', { force: true }); return `${p.icon}${p.name} は「${trName(r) || 'ノビ○'}」になった！` + (opened ? '<br>特別練習「伝説の投球指導」が使えるようになった！' : ''); } },
   ],
 };
 

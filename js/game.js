@@ -103,7 +103,7 @@ function roleLabel(p) {
 
 // ---------- 特殊能力 ----------
 const tlv = (p, fam) => (p.tr && p.tr[fam]) || 0;
-const famAllowed = (p, fam) => { const r = TRAIT_FAMILIES[fam].role; return r === '*' || r === p.role || p.twoWay; };
+const famAllowed = () => true; // どの選手もすべての特殊能力を覚えられる
 function traitList(p) {
   return Object.entries(p.tr || {}).filter(([f, lv]) => lv && TRAIT_FAMILIES[f] && traitName(f, lv))
     .map(([fam, lv]) => ({ fam, lv, name: traitName(fam, lv), tier: traitTier(lv), desc: TRAIT_FAMILIES[fam].desc }))
