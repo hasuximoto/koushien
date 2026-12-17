@@ -27,9 +27,9 @@ const TRAIT_FAMILIES = {
 };
 // 特殊能力の分類（表示用）
 const TRAIT_CAT = {
-  F: { label: '打撃・守備', short: '打', when: '打席・守備で効く' },
-  P: { label: '投球', short: '投', when: '登板したときに効く' },
-  '*': { label: '共通', short: '共', when: 'いつでも効く' },
+  F: { label: '打撃・守備', short: '打撃', when: '打席・守備で効く' },
+  P: { label: '投球', short: '投球', when: '登板したときに効く' },
+  '*': { label: '共通', short: '共通', when: 'いつでも効く' },
 };
 const TRAIT_LV_MIN = -2, TRAIT_LV_MAX = 4;
 // 段階の表示種別
