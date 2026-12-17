@@ -528,3 +528,8 @@ body[data-view="practice"] .pbtn .d { display: -webkit-box; -webkit-line-clamp: 
 /* 合計と実行ボタンは画面下に固定 */
 .bk-foot.sticky-bottom { position: fixed; left: 0; right: 0; bottom: 0; z-index: 6; max-width: 520px; margin: 0 auto; padding: 10px 16px calc(10px + env(safe-area-inset-bottom)); border-top: 3px solid var(--ink); background: var(--paper); }
 body[data-view="bulk"] #app { padding-bottom: 96px; }
+/* ドラフト: 詳細ボタンと比較 */
+.pc-detail { display: inline-block; margin-top: 6px; font-size: 12px; font-weight: 700; color: var(--blue); border: 1.5px solid var(--blue); border-radius: 999px; padding: 2px 10px; background: #fff; }
+.dd-changes { font-size: 13px; margin: 6px 0 0; padding-left: 18px; }
+.dd-close { position: sticky; top: 0; float: right; z-index: 2; width: 36px; height: 36px; padding: 0; border-radius: 50%; font-weight: 900; box-shadow: 0 2px 0 var(--ink); margin: -4px -4px 0 6px; }
+.modal-box .tp-tr { grid-template-columns: 48px minmax(0, 1fr); }

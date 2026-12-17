@@ -71,7 +71,7 @@ function render() { document.body.dataset.view = ui.view; (VIEWS[ui.view] || VIE
 function go(view) { ui.view = view; render(); }
 function bind(map) {
   app.querySelectorAll('[data-act]').forEach(el => { if (map[el.dataset.act]) el.onclick = map[el.dataset.act]; });
-  app.querySelectorAll('[data-tab]').forEach(el => el.onclick = () => { ui.orderBack = 'week'; go(el.dataset.tab); });
+  app.querySelectorAll('[data-team]').forEach(el => el.onclick = () => { ui.orderBack = 'week'; go(el.dataset.team); });
 }
 
 // ---------- タイトル ----------
@@ -149,8 +149,10 @@ function showHowto() {
 async function showSettings() {
   const v = await modal(`<h2>設定</h2><p>練習ミニゲーム：<b>${meta.settings.autoPractice ? 'おまかせ（自動）' : '毎回あそぶ'}</b></p>`,
     [{ label: meta.settings.autoPractice ? 'ミニゲームを毎回あそぶ' : 'ミニゲームをおまかせにする', value: 'toggle' },
+    { label: `デバッグ機能：${meta.settings.debug ? 'オン → オフにする' : 'オフ → オンにする'}`, value: 'debug' },
     { label: 'すべてのデータを消去', value: 'wipe', cls: 'ghost' }, { label: 'とじる', value: null }]);
-  if (v === 'toggle') { meta.settings.autoPractice = !meta.settings.autoPractice; save(); showSettings(); }
+  if (v === 'toggle') { meta.settings.autoPractice = !meta.settings.autoPractice; save(); return showSettings(); }
+  if (v === 'debug') { meta.settings.debug = !meta.settings.debug; save(); toast(meta.settings.debug ? 'デバッグ機能をオンにしました（部室に「自動で進める」）' : 'デバッグ機能をオフにしました'); return showSettings(); }
   if (v === 'wipe' && await modal('<h3>本当に消去しますか？</h3><p>周回数・スター・図鑑・実績もすべて消えます。</p>', [{ label: '消去する', value: true, cls: 'primary' }, { label: 'やめる', value: false }])) {
     localStorage.removeItem(META_KEY); clearRun(); meta = loadMeta(); run = null; render();
   }
@@ -365,7 +367,7 @@ function fieldHTML(starters) {
 
 // ---------- チーム（部員・オーダー・スタッフ・相性をタブでまとめる） ----------
 const TEAM_TABS = [['members', '🧢', '部員'], ['order', '📋', 'オーダー'], ['staff', '👔', 'スタッフ'], ['compat', '💞', '相性']];
-const teamHead = active => `${pageHead('チーム')}<div class="team-tabs">${TEAM_TABS.map(([v, ic, n]) => `<button class="${v === active ? 'on' : ''}" data-tab="${v}"><span>${ic}</span>${n}</button>`).join('')}</div>`;
+const teamHead = active => `${pageHead('チーム')}<div class="team-tabs">${TEAM_TABS.map(([v, ic, n]) => `<button class="${v === active ? 'on' : ''}" data-team="${v}"><span>${ic}</span>${n}</button>`).join('')}</div>`;
 
 // ---------- 部室（ゲーム本編以外のもの） ----------
 VIEWS.club = function renderClub() {
@@ -379,12 +381,13 @@ VIEWS.club = function renderClub() {
       ${item('history', '📜', 'きろく', `これまでの周回の成績（${meta.runs}周クリア）`)}
       ${item('howto', '❓', 'あそびかた', '遊び方とルール')}
       ${item('settings', '⚙️', '設定', '練習のオートなど')}
+      ${meta.settings.debug ? item('auto', '⏩', '自動で進める（デバッグ）', '練習・イベント・大会を自動で進める') : ''}
       ${item('title', '🚪', 'タイトルへもどる', 'データは毎週自動でセーブされます')}
     </div>`;
   bind({
     back: () => go('week'),
     dex: () => { ui.subBack = 'club'; go('dex'); }, ach: () => { ui.subBack = 'club'; go('ach'); }, history: () => { ui.subBack = 'club'; go('history'); },
-    howto: showHowto, settings: showSettings, title: () => { save(); go('title'); },
+    howto: showHowto, settings: async () => { await showSettings(); render(); }, title: () => { save(); go('title'); }, auto: showAutoAdvance,
   });
 };
 // 練習を選ぶ画面
@@ -982,7 +985,7 @@ VIEWS.draft = function renderDraft() {
     const old = meta.draft[c.tid];
     const sel = pd.chosen.includes(c.uid);
     const lost = old ? Object.entries(old.traits).filter(([f, lv]) => (c.tr[f] || 0) < lv && lv > 0).map(([f, lv]) => traitName(f, lv)) : [];
-    const note = `<div class="pc-note">${traitList(c).length ? '' : '<span class="muted">特殊能力なし</span><br>'}${old ? `登録済み（${old.gen}世代目）→ <b>${old.gen + 1}世代目</b>に上書き${lost.length ? `<br><span style="color:var(--red)">弱くなる・消える能力：${lost.join('、')}</span>` : ''}` : '新規登録 → 1世代目'}</div>`;
+    const note = `<span class="pc-detail" role="button" data-dd="${c.uid}">🔍 詳細・登録前後の比較</span><div class="pc-note">${traitList(c).length ? '' : '<span class="muted">特殊能力なし</span><br>'}${old ? `登録済み（${old.gen}世代目）→ <b>${old.gen + 1}世代目</b>に上書き${lost.length ? `<br><span style="color:var(--red)">弱くなる・消える能力：${lost.join('、')}</span>` : ''}` : '新規登録 → 1世代目'}</div>`;
     return playerCard(c, { sel, attr: `data-dc="${c.uid}"`, note });
   }).join('');
   app.innerHTML = `
@@ -992,6 +995,7 @@ VIEWS.draft = function renderDraft() {
     ${cards}
     <div class="sticky-bottom row"><button class="ghost" data-act="skip">登録しない</button><span class="spacer"></span>
       <button class="primary" data-act="ok" ${pd.chosen.length ? '' : 'disabled'}>${pd.chosen.length}人を登録する</button></div>`;
+  app.querySelectorAll('[data-dd]').forEach(el => el.onclick = ev => { ev.stopPropagation(); showDraftCompare(pd.cands.find(c => c.uid === +el.dataset.dd)); });
   app.querySelectorAll('[data-dc]').forEach(el => el.onclick = () => {
     const uid = +el.dataset.dc;
     if (pd.chosen.includes(uid)) pd.chosen = pd.chosen.filter(x => x !== uid);
@@ -1053,6 +1057,100 @@ VIEWS.dex = function renderDex() {
 };
 
 // 図鑑: 選手の初期能力と現在の能力（ドラフト登録の補正込み）
+// ドラフト候補の詳細: 今回の能力と、登録前・登録後の「次の周回で入部するときの目安」を比べる
+function showDraftCompare(c) {
+  const t = tmpl(c.tid);
+  const old = meta.draft[c.tid];
+  const before = templateProfile(t, meta);
+  const after = templateProfile(t, { draft: Object.assign({}, meta.draft, { [c.tid]: { traits: Object.assign({}, c.tr), gen: (old ? old.gen : 0) + 1 } }) });
+  const arrow = (a, b) => (b === a ? `${a}` : `${a} → <b class="${b > a ? 'cg' : 'cb'}">${b}</b>`);
+  const row = k => {
+    const bs = before.stat[k], as = after.stat[k];
+    const cur = c.s[k] > 0 ? `${badge(c.s[k])}<small>${fmt(c.s[k])}</small>` : '<span class="muted">-</span>';
+    if (!bs) return PITCH_KEYS.includes(k) && !(c.s[k] > 0) ? '' : `<tr><td>${STAT_LABEL[k]}</td><td>${cur}</td><td colspan="2" class="muted">低め（個体差）</td></tr>`;
+    return `<tr><td>${STAT_LABEL[k]}</td><td>${cur}</td><td>${arrow(bs.now, as.now)}</td><td class="muted">${arrow(before.cap[k].now, after.cap[k].now)}</td></tr>`;
+  };
+  const section = (title, keys) => `<tr class="sec"><th colspan="4">${title}</th></tr>${keys.map(row).join('')}`;
+  const sections = [section('野手能力', STAT_KEYS.F), section('投手能力', STAT_KEYS.P)];
+  if (t.role === 'P') sections.reverse();
+  // 特殊能力: 登録後に増える・上がる（緑）／下がる・消える（赤）
+  const fams = [...new Set(Object.keys(before.trNow).concat(Object.keys(after.trNow)))].filter(f => TRAIT_FAMILIES[f]);
+  const changes = fams.map(f => {
+    const a = before.trNow[f] || 0, b = after.trNow[f] || 0;
+    if (a === b) return null;
+    const better = b > a;
+    return `<li class="${better ? 'cg' : 'cb'}">${a ? traitName(f, a) : 'なし'} → ${b ? traitName(f, b) : 'なし'}</li>`;
+  }).filter(Boolean);
+  const trTags = tr => traitList({ tr }).map(traitTag).join('') || '<span class="muted">なし</span>';
+  modal(`
+    <button class="dd-close" data-mi="0" aria-label="とじる">✕</button><div class="tp-head"><span class="ic">${c.icon}</span><div><h2 style="margin:0">${c.name}</h2>
+      <div class="muted">${c.grade}年・${posText(c)}・総合${badge(overall(c))}　${old ? `🎖️${old.gen}世代目 → <b>${old.gen + 1}世代目</b>` : '新規登録 → <b>1世代目</b>'}</div></div></div>
+    <p class="muted" style="font-size:12px">「今回」はこの周回で育てた能力。「次の初期」「限界」は、次の周回以降に1年生で入部してくるときの目安です（登録前 → 登録後）。</p>
+    <table class="tp-table">
+      <tr><th>能力</th><th>今回</th><th>次の初期</th><th>限界</th></tr>
+      ${sections.join('')}
+    </table>
+    <h3>特殊能力</h3>
+    <div class="tp-tr"><span class="muted">今回</span><div class="traits">${trTags(c.tr)}</div></div>
+    <div class="tp-tr"><span class="muted">登録前</span><div class="traits">${trTags(before.trNow)}</div></div>
+    <div class="tp-tr"><span class="muted">登録後</span><div class="traits">${trTags(after.trNow)}</div></div>
+    ${changes.length ? `<ul class="dd-changes">${changes.join('')}</ul>` : '<p class="muted" style="font-size:12px">引き継ぐ特殊能力は変わりません。</p>'}`,
+    [{ label: 'とじる', value: 1 }]);
+}
+// ---------- デバッグ: 自動で進める ----------
+// 1週ぶんを自動で進める。戻り値は advanceWeek の結果（大会があれば自動で戦う）
+function autoWeek(opts) {
+  // ツヤが減った選手はPがあれば直す（ボロボロ防止）
+  runBulk(run, bulkMaintainTargets(run, 30), t => maintain(run, t.p));
+  const prs = availablePractices(run).filter(p => p.id !== 'rest');
+  const id = run.week % 7 === 0 ? 'rest' : prs[(run.week + run.year) % prs.length].id;
+  let ch = { chain: run.chain || 0, rank: 'C' };
+  if (id !== 'rest') { ch = resolveChain(run, autoAttempt(run)); checkAch({ kind: 'practice', chain: run.chain, rank: ch.rank, redo: false, school: run.school }); }
+  applyPractice(run, meta, id, ch.chain, ch.rank);
+  const ev = rollEvent(run, meta);
+  if (ev) { if (ev.choices) ev.choices[0].apply(); else ev.apply(); checkAch({ kind: 'dex' }); }
+  endOfWeek(run, meta);
+  checkWeekAch();
+  const nx = advanceWeek(run, meta);
+  if (nx.kind === 'recruit') {
+    const cands = run.recruit.candidates.slice().sort((a, b) => overall(b) - overall(a));
+    for (const c of cands) { if (run.players.length + run.recruit.chosen.length >= MAX_ROSTER) break; run.recruit.chosen.push(c.uid); }
+    finishRecruit(run, meta); checkAch({ kind: 'dex' });
+  }
+  if (nx.kind === 'tournament' && !(opts && opts.stopAtTour)) {
+    while (!run.tour.over) {
+      const g = playTournamentGame(run);
+      checkAch({ kind: 'game', g });
+      if (run.tour.won) checkAch({ kind: 'title', school: run.school });
+    }
+    const summer = run.tour.name.includes('夏');
+    finishTournament(run);
+    if (summer && run.year < 3) graduate(run, meta);
+    if (run.year === 3 && run.tIndex >= TOURNAMENTS.length) return { kind: 'final' };
+  }
+  return nx;
+}
+async function showAutoAdvance() {
+  const ne = nextEventInfo();
+  const v = await modal(`<h2>⏩ 自動で進める</h2><p class="muted">デバッグ用です。練習（おまかせ判定）・イベント（最初の選択肢）・新入生（能力の高い順）・大会をすべて自動で進めます。ツヤが30未満の選手はPがあれば直します。スタッフの雇用や限界突破はしません。</p>`,
+    [{ label: '1週', value: 'w1' }, { label: '5週', value: 'w5' }, { label: '10週', value: 'w10' },
+    { label: `次の大会の直前まで（${ne.text} あと${ne.weeks}週）`, value: 'tour', disabled: !(ne.weeks > 0) },
+    { label: '周回の最後まで（ドラフトへ）', value: 'end', cls: 'primary' }, { label: 'やめる', value: null }]);
+  if (!v) return;
+  const startY = run.year, startW = run.week;
+  let weeks = 0, nx = { kind: 'none' };
+  const limit = v === 'end' ? 999 : v === 'tour' ? Math.max(0, ne.weeks - 1) : +v.slice(1);
+  while (weeks < limit) {
+    nx = autoWeek();
+    weeks++;
+    if (nx.kind === 'final' || run.year > 3) break; // 念のため3年を超えたら止める
+  }
+  save();
+  if (nx.kind === 'final') { ui.achQueue = []; return showFinal(); } // 周回の最後の実績は最終結果の画面にまとめて出る
+  toast(`${weeks}週進めた（${startY}年目 第${startW}週 → ${run.year}年目 第${run.week}週）`);
+  go('week');
+  await flushAch();
+}
 function showTemplate(id) {
   const t = tmpl(id);
   const pf = templateProfile(t, meta);
