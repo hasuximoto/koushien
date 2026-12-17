@@ -1,6 +1,6 @@
 // ===== ぶんぐナイン ゲームデータ =====
 // ゲームのバージョン（更新したら上げる。タイトル画面に表示）
-const GAME_VERSION = '0.0.9';
+const GAME_VERSION = '0.0.10';
 // 選手テンプレート: [id, 名前, アイコン, 役割(P/F), 守備位置, ティア(1-4), 能力a,b,c,d, 成長力, 突破力, すりへりやすさ(1-4), 特殊能力[], 解放周回]
 // 野手(F)の能力: ミート, パワー, 走力, 守備 / 投手(P)の能力: 球速, コントロール, スタミナ, 変化球
 const PLAYER_TEMPLATES_RAW = [
@@ -141,16 +141,36 @@ const SCHOOL_TYPES = [
   { id: 'weak', name: '弱小校', desc: '選手もお金も練習メニューも足りない。判定は甘い。スターの報酬1.5倍', unlock: 5, startP: 60, pop: 10, tierBonus: -1, starMult: 1.5, plv: 1, judge: 1.4, popMul: 1.4, menus: ['suburi', 'dash', 'knock', 'pitching', 'running', 'rest'] },
 ];
 
-// 年間スケジュール (1年=30週、3年目は14週の大会で終了)
-const WEEKS_PER_YEAR = 30;
-const TOURNAMENTS = [
-  { year: 1, week: 14, name: '1年目 夏の大会' },
-  { year: 1, week: 26, name: '1年目 秋の大会' },
-  { year: 2, week: 14, name: '2年目 夏の大会' },
-  { year: 2, week: 26, name: '2年目 秋の大会' },
-  { year: 3, week: 14, name: '3年目 最後の夏' },
-];
-const ROUND_NAMES = ['1回戦', '2回戦', '準々決勝', '準決勝', '決勝'];
+// ===== 年間スケジュール =====
+// 1年 = 4月1日〜翌3月31日（day 0〜364）。ふだんは半月ごとに1ターン。大会中は試合の日ごとに1ターン（毎ターン練習してから試合）
+// 3年目は夏が終わったら引退（周回終了）
+const MONTH_DAYS = [30, 31, 30, 31, 31, 30, 31, 30, 31, 31, 28, 31]; // 4月〜3月
+const YEAR_DAYS = 365;
+const TURN_DAYS = 15;
+function dayOf(month, date) {
+  const mi = (month + 8) % 12; // 4月→0
+  let d = 0;
+  for (let i = 0; i < mi; i++) d += MONTH_DAYS[i];
+  return d + date - 1;
+}
+function dateOf(day) {
+  let mi = 0;
+  while (mi < 11 && day >= MONTH_DAYS[mi]) { day -= MONTH_DAYS[mi]; mi++; }
+  return { m: ((mi + 3) % 12) + 1, d: day + 1 };
+}
+const dateLabel = day => { const x = dateOf(day); return `${x.m}月${x.d}日`; };
+// 大会。entry: どうやって出場するか（auto=毎年、ほかは前の大会の結果しだい）
+// lv: 相手の強さの上乗せ / step: 1回戦ごとの上がり幅 / national: 全国大会
+const COMPS = {
+  natsu: { name: '夏の地方大会', short: '夏の予選', icon: '🌻', rounds: ['1回戦', '2回戦', '3回戦', '準々決勝', '準決勝', '決勝'], dates: [[7, 6], [7, 10], [7, 14], [7, 18], [7, 22], [7, 26]], lv: -5, step: 3.6, title: '県大会優勝・甲子園出場！', reward: 300, pop: 8, pts: 60, titlePts: 500 },
+  koshien: { name: '夏の甲子園', short: '甲子園', icon: '🏟️', rounds: ['1回戦', '2回戦', '3回戦', '準々決勝', '準決勝', '決勝'], dates: [[8, 8], [8, 11], [8, 14], [8, 17], [8, 20], [8, 22]], lv: 12, step: 2.6, national: true, title: '全国制覇！ 夏の甲子園優勝！', reward: 1200, pop: 20, pts: 220, titlePts: 2000 },
+  aki: { name: '秋季県大会', short: '秋の県大会', icon: '🍁', rounds: ['1回戦', '2回戦', '準々決勝', '準決勝', '決勝'], dates: [[9, 7], [9, 14], [9, 21], [9, 28], [10, 2]], lv: -5, step: 3.4, title: '秋季県大会優勝！', reward: 200, pop: 4, pts: 40, titlePts: 200 },
+  chiku: { name: '秋季地区大会', short: '地区大会', icon: '🍂', rounds: ['1回戦', '準々決勝', '準決勝', '決勝'], dates: [[10, 20], [10, 24], [10, 27], [10, 30]], lv: 6, step: 2.6, title: '地区大会優勝・神宮大会出場！', reward: 350, pop: 6, pts: 80, titlePts: 400 },
+  jingu: { name: '明治神宮大会', short: '神宮大会', icon: '⛩️', rounds: ['準々決勝', '準決勝', '決勝'], dates: [[11, 15], [11, 18], [11, 20]], lv: 14, step: 2.4, national: true, title: '神宮大会優勝！ 秋の日本一！', reward: 800, pop: 12, pts: 160, titlePts: 1000 },
+  senbatsu: { name: '春の選抜', short: '選抜', icon: '🌸', rounds: ['1回戦', '2回戦', '準々決勝', '準決勝', '決勝'], dates: [[3, 19], [3, 23], [3, 26], [3, 29], [3, 31]], lv: 12, step: 2.6, national: true, title: '春の選抜優勝！ 紫紺の優勝旗！', reward: 1000, pop: 18, pts: 200, titlePts: 1600 },
+};
+const COMP_ORDER = ['natsu', 'koshien', 'aki', 'chiku', 'jingu', 'senbatsu'];
+const SENBATSU_ANNOUNCE = [1, 24]; // 選抜の出場校発表
 
 // 周回解放の告知
 const UNLOCK_MESSAGES = [

@@ -2,6 +2,7 @@
 // 実績: check(meta, ctx) が true になったら解除。報酬は reward（stars: スター / scout: スカウト券 / rscout: 裏スカウト券）
 // ctx.kind: 'game'（試合後: ctx.g） / 'practice'（練習後: ctx.chain, ctx.school, ctx.redo） / 'week'（毎週: ctx.run）
 //           'final'（周回終了: ctx.fs, ctx.run） / 'dex'（図鑑更新） / 'trait'（特殊能力習得: ctx.lv）
+//           'title'（大会優勝: ctx.id, ctx.school, ctx.renpa） / 'senbatsu_in'（選抜に選ばれた）
 const dexPct = (meta, kind) => {
   const total = { players: PLAYER_TEMPLATES.length, coaches: COACHES.length, managers: MANAGERS.length, compats: COMPATS.length, traits: TRAIT_DEX_TOTAL(), events: EVENT_DEX_TOTAL() }[kind];
   const have = Object.keys((meta.dex && meta.dex[kind]) || {}).length;
@@ -27,15 +28,21 @@ const ACHIEVEMENTS = [
   gameAch('g_slam', '満塁ホームラン', '満塁ホームランを打って勝つ', { scout: 2 }, s => s.grandSlam),
   gameAch('g_3hr', '1試合3本塁打', '1試合で3本以上ホームランを打って勝つ', { scout: 1 }, s => s.hr >= 3),
   gameAch('g_5hr', '1試合5本塁打', '1試合で5本以上ホームランを打って勝つ', { rscout: 1 }, s => s.hr >= 5),
-  // ---- 優勝 ----
-  A('t_normal', 'ふつうの高校で優勝', 'ふつうの高校で大会に優勝する', { rscout: 1 }, (m, c) => c.kind === 'title' && c.school === 'normal'),
-  A('t_strong', '強豪校で優勝', '強豪校で大会に優勝する', { rscout: 2 }, (m, c) => c.kind === 'title' && c.school === 'strong'),
-  A('t_weak', '弱小校で優勝', '弱小校で大会に優勝する', { stars: 100 }, (m, c) => c.kind === 'title' && c.school === 'weak'),
-  A('t_all', '全大会制覇', '1周の5大会すべてで優勝する', { stars: 500 }, (m, c) => c.kind === 'final' && c.run.titles >= 5),
+  // ---- 大会 ----（ctx.kind 'title': 大会で優勝 ctx.id, ctx.school / 'senbatsu_in': 選抜に選ばれた）
+  A('t_normal', 'ふつうの高校で全国制覇', '大会', 'ふつうの高校で全国大会（甲子園・選抜・神宮）に優勝する', { rscout: 1 }, (m, c) => c.kind === 'title' && COMPS[c.id].national && c.school === 'normal'),
+  A('t_strong', '強豪校で全国制覇', '大会', '強豪校で全国大会に優勝する', { rscout: 2 }, (m, c) => c.kind === 'title' && COMPS[c.id].national && c.school === 'strong'),
+  A('t_weak', '弱小校で全国制覇', '大会', '弱小校で全国大会に優勝する', { stars: 100 }, (m, c) => c.kind === 'title' && COMPS[c.id].national && c.school === 'weak'),
+  A('t_natsu', '甲子園出場', '大会', '夏の地方大会で優勝して甲子園に出る', { scout: 2 }, (m, c) => c.kind === 'title' && c.id === 'natsu'),
+  A('t_koshien', '夏の甲子園優勝', '大会', '夏の甲子園で優勝する', { rscout: 2 }, (m, c) => c.kind === 'title' && c.id === 'koshien'),
+  A('t_sb_in', '選抜出場', '大会', '春の選抜に選ばれる', { scout: 2 }, (m, c) => c.kind === 'senbatsu_in'),
+  A('t_senbatsu', '選抜優勝', '大会', '春の選抜で優勝する', { rscout: 2 }, (m, c) => c.kind === 'title' && c.id === 'senbatsu'),
+  A('t_jingu', '神宮大会優勝', '大会', '明治神宮大会で優勝する', { rscout: 1 }, (m, c) => c.kind === 'title' && c.id === 'jingu'),
+  A('t_renpa', '春夏連覇', '大会', '春の選抜と夏の甲子園を続けて優勝する', { stars: 300 }, (m, c) => c.kind === 'title' && c.renpa),
+  A('t_all', '全国大会完全制覇', '大会', '1周のうちに、夏の甲子園・春の選抜・神宮大会のすべてで優勝する', { stars: 500 }, (m, c) => c.kind === 'final' && ['koshien', 'senbatsu', 'jingu'].every(k => (c.run.natTitles || {})[k])),
   // ---- 練習（Chain） ----
   ...[30, 60, 100, 150, 200].map((n, i) => A(`c_${n}`, `${n} Chain`, '練習', `Chainを${n}までつなぐ`, n >= 150 ? { stars: n } : { scout: i + 1 }, (m, c) => c.kind === 'practice' && c.chain >= n)),
   A('c_redo', '練習のやり直し', '練習', 'ミスした練習をやり直す', { scout: 1 }, (m, c) => c.kind === 'practice' && c.redo),
-  A('c_perfect', 'オールパーフェクト', '練習', '1週の3球すべてPERFECTを取る', { scout: 1 }, (m, c) => c.kind === 'practice' && c.rank === 'S'),
+  A('c_perfect', 'オールパーフェクト', '練習', '1回の練習で3球すべてPERFECTを取る', { scout: 1 }, (m, c) => c.kind === 'practice' && c.rank === 'S'),
   // ---- 育成 ----
   ...[['B', 70], ['A', 80], ['S', 90]].map(([r, v], i) => A(`f_${r}`, `野手総合${r}`, '育成', `野手総合力${r}（${v}以上）の選手を育てる`, i === 2 ? { rscout: 1 } : { scout: i + 1 }, (m, c) => c.kind === 'week' && c.run.players.some(p => overallF(p) >= v))),
   ...[['B', 70], ['A', 80], ['S', 90]].map(([r, v], i) => A(`p_${r}`, `投手総合${r}`, '育成', `投手総合力${r}（${v}以上）の選手を育てる`, i === 2 ? { rscout: 1 } : { scout: i + 1 }, (m, c) => c.kind === 'week' && c.run.players.some(p => overallP(p) >= v))),

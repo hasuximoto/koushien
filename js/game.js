@@ -346,12 +346,13 @@ function migratePlayer(p) {
 function newRun(meta, schoolId, coachId) {
   const school = SCHOOL_TYPES.find(s => s.id === schoolId);
   const run = {
-    v: 2, school: school.id, coach: coachId, manager: null, year: 1, week: 1, P: school.startP, pop: school.pop,
-    players: [], uidSeq: 0, titles: 0, gameWins: 0, results: [], tIndex: 0,
+    v: 2, school: school.id, coach: coachId, manager: null, year: 1, day: 0, cal: 2, turn: 0, P: school.startP, pop: school.pop,
+    players: [], uidSeq: 0, titles: 0, gameWins: 0, results: [], natTitles: {},
     phase: 'recruit', recruit: null, runNo: meta.runs + 1, alumni: [], chain: 0, maxChain: 0,
     plv: {}, specials: [], menus: school.menus ? school.menus.slice() : null, story: null, staffOffer: null,
   };
   initPracticeLevels(run);
+  newSeason(run);
   dexAdd(meta, 'coaches', coachId);
   // 初期部員: 2・3年生の先輩たち（弱小は1年生のみ）
   const pool = unlockedTemplates(meta).filter(t => t.tier <= 1 + Math.max(0, school.tierBonus));
@@ -379,6 +380,22 @@ function migrateRun(run, meta) {
     run.manager = null; run.plv = {}; run.specials = []; run.menus = schoolOf(run).menus ? schoolOf(run).menus.slice() : null;
     initPracticeLevels(run);
   }
+  // 0.0.10: 週（1年30週）→ 日付（4月〜3月）と、予選・全国大会の仕組みに変更
+  if (!run.cal) {
+    run.cal = 2;
+    // 旧: 14週目=夏の大会、26週目=秋の大会 → 新: 7月6日（夏の予選）、9月7日（秋の県大会）に合わせて換算
+    const w = run.week || 1, pts = [[1, 0], [14, dayOf(7, 6)], [26, dayOf(9, 7)], [31, YEAR_DAYS - 1]];
+    let day = 0;
+    for (let k = 0; k < pts.length - 1; k++) { const [w0, d0] = pts[k], [w1, d1] = pts[k + 1]; if (w >= w0 && w <= w1) day = Math.round(d0 + (w - w0) / (w1 - w0) * (d1 - d0)); }
+    run.day = Math.min(YEAR_DAYS - 1, day);
+    newSeason(run);
+    for (const id of COMP_ORDER) if (dayOf(...COMPS[id].dates[0]) < run.day) run.season.done[id] = '—';
+    if (run.tour) run.tour = null;
+    if (run.phase === 'tournament') run.phase = 'week';
+    run.natTitles = run.natTitles || {};
+    delete run.week; delete run.tIndex;
+  }
+  delete run.live;
   if (!run.staffOffer && meta) offerStaff(run, meta);
   orderPlayers(run);
 }
@@ -850,9 +867,6 @@ const weeklyIncome = run => { const m = managerOf(run); return Math.round(20 + r
 const scoutInterval = run => (run.school === 'weak' ? 10 : 20);
 const scoutGain = run => { const m = managerOf(run); return Math.round((200 + run.pop * 3 + (m ? rankIdx(m.scout) * 40 : 0)) * (run.school === 'weak' ? 0.6 : 1)); };
 const scoutWeeksLeft = run => scoutInterval(run) - (run.scoutTimer || 0);
-// 試合に勝ったときのP: 勝ち進むほど、人気が高いほど多い
-const winReward = (run, round) => Math.round((70 + round * 35) * (1 + run.pop / 100));
-const TITLE_REWARD = 500;
 
 // 週の終わり: 覚醒判定、収入、マネージャーの偵察
 function endOfWeek(run, meta) {
@@ -884,271 +898,210 @@ function buildMyTeam(run) {
   const ord = orderPlayers(run);
   const catcher = ord.find(x => x.pos === '捕');
   const lead = catcher ? tlv(catcher.p, 'catcher') : 0;
-  const toPit = p => ({
-    name: p.name, icon: p.icon, velo: effStat(run, p, 'velo'), ctrl: effStat(run, p, 'ctrl'), stam: effStat(run, p, 'stam'),
-    brk: effPitchValue(run, p), tr: p.tr, lead,
-  });
-  const order = ord.map(({ p, pos }) => {
+  const batEntry = (p, pos) => {
     const es = { field: effStat(run, p, 'field'), arm: effStat(run, p, 'arm'), catch: effStat(run, p, 'catch') };
+    const fieldAt = {};
+    for (const q of POSITIONS) fieldAt[q] = fieldValue(es, q) * aptFactor(p.apt[q]);
     return {
-      name: p.name, icon: p.icon, pos, meet: effStat(run, p, 'meet'), power: effStat(run, p, 'power'), speed: effStat(run, p, 'speed'),
-      arm: es.arm, field: pos === '投' ? es.field : fieldValue(es, pos) * aptFactor(p.apt[pos]), tr: p.tr, luck: subv(run, p, 'luck'),
+      uid: p.uid, name: p.name, icon: p.icon, pos, meet: effStat(run, p, 'meet'), power: effStat(run, p, 'power'), speed: effStat(run, p, 'speed'),
+      arm: es.arm, field: !pos || pos === '投' ? es.field : fieldAt[pos], fieldAt, tr: p.tr, luck: subv(run, p, 'luck'),
     };
+  };
+  const toPit = p => ({
+    uid: p.uid, name: p.name, icon: p.icon, velo: effStat(run, p, 'velo'), ctrl: effStat(run, p, 'ctrl'), stam: effStat(run, p, 'stam'),
+    brk: effPitchValue(run, p), tr: p.tr, lead, bat: batEntry(p, null),
   });
+  const order = ord.map(({ p, pos }) => batEntry(p, pos));
   while (order.length < 9) order.push({ name: '助っ人', icon: '👤', pos: '右', meet: 20, power: 20, speed: 20, arm: 20, field: 12, tr: {}, luck: 30 });
-  let ws = 0, wsum = 0;
-  for (const b of order) { if (b.pos === '投') continue; const w = POS_WEIGHT[b.pos] || 1; ws += b.field * w; wsum += w; }
-  const def = ws / Math.max(1, wsum) + order.reduce((a, b) => a + (b.tr.defense || 0) * 1.5, 0);
+  const def = teamDefense(order);
   const starter = ord.find(x => x.pos === '投');
   const pit = (starter ? [starter.p] : []).concat(relievers(run)).map(toPit);
   if (!pit.length) pit.push({ name: '助っ人(緊急登板)', icon: '👤', velo: 20, ctrl: 20, stam: 20, brk: 15, tr: {}, lead: 0 });
-  // チームスピリット: スタメンの平均（主将は将来対応）
+  const inOrder = new Set(ord.map(x => x.p.uid));
+  const bench = run.players.filter(p => !inOrder.has(p.uid)).map(p => Object.assign(batEntry(p, null), { pit: overallP(p) >= 30 ? toPit(p) : null }));
+  // チームスピリット: スタメンの平均
   const spirit = ord.reduce((a, x) => a + subv(run, x.p, 'spirit'), 0) / Math.max(1, ord.length);
   const coach = coachOf(run);
   const catcherArm = catcher ? effStat(run, catcher.p, 'arm') : 40;
-  return { name: 'わが校', mine: true, order, pitchers: pit, spirit, def, bunt: coach.bunt, steal: coach.steal, catcherArm };
+  return { name: 'わが校', mine: true, order, pitchers: pit, bench, spirit, def, bunt: coach.bunt, steal: coach.steal, catcherArm };
 }
-function buildRivalTeam(name, level) {
+// 相手校（シード付き乱数で作るので、同じ試合は同じ相手になる）
+function buildRivalTeam(name, level, rng) {
+  const R = rng || Math.random;
+  const rr = (a, b) => a + R() * (b - a), ri = (a, b) => Math.floor(rr(a, b + 1)), pk = arr => arr[Math.floor(R() * arr.length)];
+  const cl = (v, a, b) => Math.max(a, Math.min(b, v));
   const order = [];
-  const rtr = () => { const tr = {}; if (chance(0.15 + level / 400)) tr[pick(['chance', 'hr', 'run', 'eye', 'clutch'])] = rint(1, 2); if (chance(0.12)) tr[pick(['contact', 'defense', 'chance'])] = -1; return tr; };
+  const rtr = () => { const tr = {}; if (R() < 0.15 + level / 400) tr[pk(['chance', 'hr', 'run', 'eye', 'clutch'])] = ri(1, 2); if (R() < 0.12) tr[pk(['contact', 'defense', 'chance'])] = -1; return tr; };
+  const POS8 = ['捕', '一', '二', '三', '遊', '左', '中', '右'];
   for (let i = 0; i < 8; i++) {
-    const v = () => clamp(level + rnd(-12, 12), 10, 110);
-    order.push({ name: `${i + 1}番`, icon: '🧢', meet: v(), power: v(), speed: v(), arm: v(), field: v() * aptFactor(80), tr: rtr(), luck: 40 });
+    const v = () => cl(level + rr(-12, 12), 10, 110);
+    order.push({ name: `${i + 1}番`, icon: '🧢', pos: POS8[i], meet: v(), power: v(), speed: v(), arm: v(), field: v() * aptFactor(80), tr: rtr(), luck: 40 });
   }
-  const pv = () => clamp(level + rnd(-6, 10), 10, 115);
-  const ptr = () => (chance(0.3) ? { [pick(['heavy', 'kshot', 'pinch', 'nobi'])]: rint(1, 2) } : {});
+  const pv = () => cl(level + rr(-6, 10), 10, 115);
+  const ptr = () => (R() < 0.3 ? { [pk(['heavy', 'kshot', 'pinch', 'nobi'])]: ri(1, 2) } : {});
   const pitchers = [
     { name: 'エース', icon: '🧢', velo: pv(), ctrl: pv(), stam: pv(), brk: pv(), tr: ptr(), lead: 0 },
     { name: '2番手', icon: '🧢', velo: pv() - 8, ctrl: pv() - 8, stam: pv() - 8, brk: pv() - 8, tr: {}, lead: 0 },
   ];
-  order.push({ name: '投手', icon: '🧢', meet: 22, power: 22, speed: 25, arm: 40, field: 30, tr: {}, luck: 40 });
+  order.push({ name: '9番', icon: '🧢', pos: '投', meet: 22, power: 22, speed: 25, arm: 40, field: 30, tr: {}, luck: 40 });
   return { name, mine: false, order, pitchers, spirit: 40 + level / 3, bunt: 0, steal: 0, catcherArm: level };
 }
 
-function simulateGame(home, away) {
-  const teams = [away, home];
-  const state = teams.map(() => ({ bi: 0, pi: 0, bf: 0, runs: 0, hits: 0, hr: 0, baserunners: 0, line: [], starterK: 0, maxDeficit: 0, grandSlam: false }));
-  const log = [];
-  const def = t => {
-    if (t.def !== undefined) return t.def;
-    const avg = t.order.reduce((a, b) => a + b.field, 0) / t.order.length;
-    return avg + t.order.reduce((a, b) => a + (b.tr.defense || 0) * 1.5, 0);
-  };
-  const defs = teams.map(def);
-  const L = (tr, f) => (tr && tr[f]) || 0;
-  let walkoffHR = false;
-
-  function pitcherOf(side) {
-    const st = state[side], t = teams[side];
-    let p = t.pitchers[st.pi];
-    const fatigue = bf => clamp(1 - Math.max(0, bf - p.stam * 0.32 * (1 + L(p.tr, 'iron') * 0.12)) * 0.012, 0.6, 1);
-    if (fatigue(st.bf) < 0.82 && st.pi < t.pitchers.length - 1) {
-      st.pi++; st.bf = 0; p = t.pitchers[st.pi];
-      log.push({ type: 'change', text: `${t.name} は投手交代、${p.icon}${p.name} がマウンドへ。` });
-    }
-    return { p, f: fatigue(st.bf) };
-  }
-  function plateAppearance(batSide, inning, bases, outs) {
-    const ds = 1 - batSide;
-    const bt = teams[batSide], st = state[batSide];
-    const b = bt.order[st.bi % bt.order.length];
-    st.bi++;
-    const { p, f } = pitcherOf(ds);
-    state[ds].bf++;
-    const risp = bases[1] || bases[2];
-    let meet = b.meet, power = b.power;
-    if (risp) meet += L(b.tr, 'chance') * 5;
-    if (inning >= 7) { meet += L(b.tr, 'clutch') * 4; power += L(b.tr, 'clutch') * 4; }
-    // 粘り: 終盤ビハインドでチームスピリット、うんも少しだけ効く
-    const diff = state[batSide].runs - state[ds].runs;
-    if (inning >= 7 && diff < 0) meet += bt.spirit / 12;
-    meet += ((b.luck || 40) - 50) * 0.04;
-    let pEff = (p.velo * 0.35 + p.ctrl * 0.3 + p.brk * 0.35) * f + (p.lead || 0) * 2;
-    if (inning <= 2) pEff += Math.min(0, L(p.tr, 'iron')) * 4; // スロースターター
-    if (risp) pEff += L(p.tr, 'pinch') * 4;
-    let kP = 0.19 + (pEff - meet) * 0.0045 + L(p.tr, 'kshot') * 0.025 + L(p.tr, 'nobi') * 0.015 - L(b.tr, 'contact') * 0.025 - L(b.tr, 'eye') * 0.01;
-    kP = clamp(kP, 0.04, 0.45);
-    const leadoff = bases.every(x => !x) && outs === 0;
-    let bbP = 0.075 + (50 - p.ctrl * f) * 0.0018 - L(p.tr, 'control') * 0.015 + L(b.tr, 'eye') * 0.015 + (leadoff ? L(b.tr, 'leadoff') * 0.012 : 0);
-    bbP = clamp(bbP, 0.02, 0.2);
-    const r = Math.random();
-    if (r < kP) return { b, res: 'K' };
-    if (r < kP + bbP) return { b, res: 'BB' };
-    let hitP = 0.31 + (meet - pEff) * 0.0045 - (defs[ds] - 50) * 0.0022 + L(b.tr, 'run') * 0.008 + (leadoff ? L(b.tr, 'leadoff') * 0.012 : 0);
-    hitP = clamp(hitP, 0.12, 0.55);
-    if (Math.random() > hitP) return { b, res: 'OUT' };
-    let hrP = 0.045 + (power - 50) * 0.0035 - (p.velo * f - 50) * 0.0008 + L(b.tr, 'hr') * 0.022 - L(p.tr, 'heavy') * 0.015;
-    hrP = clamp(hrP, 0.01, 0.4);
-    const triP = clamp(0.02 + (b.speed - 50) * 0.001, 0.005, 0.08);
-    const dblP = clamp(0.17 + (power - 50) * 0.0015, 0.08, 0.3);
-    const h = Math.random();
-    if (h < hrP) return { b, res: 'HR' };
-    if (h < hrP + triP) return { b, res: '3B' };
-    if (h < hrP + triP + dblP) return { b, res: '2B' };
-    return { b, res: '1B' };
-  }
-
-  const MAX_INN = 12;
-  let inning = 1;
-  for (; inning <= MAX_INN; inning++) {
-    for (let side = 0; side < 2; side++) {
-      if (side === 1 && inning >= 9 && state[1].runs > state[0].runs) { state[1].line.push('x'); continue; }
-      let outs = 0, bases = [null, null, null], runs = 0;
-      const half = side === 0 ? '表' : '裏';
-      const t = teams[side], dt = teams[1 - side];
-      while (outs < 3) {
-        // 盗塁（監督の方針・走力・相手捕手の肩）
-        if (bases[0] && !bases[1] && outs < 2 && t.steal > -3 && chance(0.04 + t.steal * 0.025 + (bases[0].speed - 55) * 0.002)) {
-          const ok = chance(clamp(0.6 + (bases[0].speed - dt.catcherArm) * 0.008 + L(bases[0].tr, 'run') * 0.05, 0.25, 0.92));
-          if (ok) { bases[1] = bases[0]; bases[0] = null; } else { bases[0] = null; outs++; if (outs >= 3) break; }
-        }
-        // 送りバント（監督の方針。終盤の接戦ほど多い）
-        const close = Math.abs(state[side].runs + runs - state[1 - side].runs) <= 1;
-        const bat = t.order[state[side].bi % t.order.length];
-        if (bases[0] && !bases[2] && outs === 0 && bat.meet < 60 && chance(clamp(0.05 + t.bunt * 0.06 + (close && inning >= 6 ? 0.15 : 0), 0, 0.5))) {
-          state[side].bi++;
-          if (chance(0.82)) { if (bases[1]) { bases[2] = bases[1]; } bases[1] = bases[0]; bases[0] = null; }
-          else bases[0] = bat;
-          outs++;
-          continue;
-        }
-        const { b, res } = plateAppearance(side, inning, bases, outs);
-        const before = runs;
-        const sp = b.speed + L(b.tr, 'run') * 7;
-        if (res === 'K') { outs++; if (state[1 - side].pi === 0) state[1 - side].starterK++; }
-        else if (res === 'OUT') {
-          if (bases[2] && outs < 2 && chance(0.35)) { runs++; bases[2] = null; outs++; }
-          else if (bases[0] && outs < 2 && chance(0.14 - (sp - 50) * 0.002)) { outs += 2; bases[0] = null; }
-          else { outs++; if (outs < 3 && bases[1] && !bases[2] && chance(0.3)) { bases[2] = bases[1]; bases[1] = null; } }
-        } else {
-          state[side].baserunners++;
-          if (res === 'BB') {
-            if (bases[0]) { if (bases[1]) { if (bases[2]) runs++; bases[2] = bases[1]; } bases[1] = bases[0]; }
-            bases[0] = b;
-          } else if (res === '1B') {
-            if (bases[2]) { runs++; bases[2] = null; }
-            if (bases[1]) { if (chance(0.55 + (bases[1].speed - 50) * 0.006 + L(bases[1].tr, 'run') * 0.04)) runs++; else bases[2] = bases[1]; bases[1] = null; }
-            if (bases[0]) { if (!bases[2] && chance(0.25)) bases[2] = bases[0]; else bases[1] = bases[0]; }
-            bases[0] = b;
-          } else if (res === '2B') {
-            if (bases[2]) runs++; if (bases[1]) runs++;
-            bases[2] = null; bases[1] = null;
-            if (bases[0]) { if (chance(0.4 + (bases[0].speed - 50) * 0.006)) runs++; else bases[2] = bases[0]; bases[0] = null; }
-            bases[1] = b;
-          } else if (res === '3B') { runs += bases.filter(Boolean).length; bases = [null, null, b]; }
-          else if (res === 'HR') {
-            const on = bases.filter(Boolean).length;
-            if (on === 3) state[side].grandSlam = true;
-            runs += on + 1; bases = [null, null, null]; state[side].hr++;
-          }
-          if (res !== 'BB') state[side].hits++;
-        }
-        const scored = runs - before;
-        if (res === 'HR') log.push({ type: 'hr', mine: t.mine, text: `${inning}回${half} ${t.name}・${b.icon}${b.name} の${scored >= 4 ? '満塁' : scored > 1 ? scored + 'ラン' : 'ソロ'}ホームラン！` });
-        else if (scored > 0) {
-          const how = { '1B': 'タイムリーヒット', '2B': 'タイムリーツーベース', '3B': 'タイムリースリーベース', 'BB': '押し出し四球', 'OUT': '犠牲フライ' }[res];
-          log.push({ type: 'run', mine: t.mine, text: `${inning}回${half} ${t.name}・${b.icon}${b.name} の${how}で${scored}点！` });
-        }
-        // 点差の記録（逆転の実績用）
-        const d = state[1 - side].runs - (state[side].runs + runs);
-        if (d > 0) state[side].maxDeficit = Math.max(state[side].maxDeficit, d);
-        if (side === 1 && inning >= 9 && state[1].runs + runs > state[0].runs) {
-          if (res === 'HR') walkoffHR = true;
-          log.push({ type: 'walkoff', mine: teams[1].mine, text: `サヨナラ！ ${teams[1].name} の勝利！` });
-          break;
-        }
-      }
-      // 守備側の点差も記録
-      const d0 = (state[side].runs + runs) - state[1 - side].runs;
-      if (d0 > 0) state[1 - side].maxDeficit = Math.max(state[1 - side].maxDeficit, d0);
-      state[side].runs += runs;
-      state[side].line.push(runs);
-    }
-    if (inning >= 9 && state[0].runs !== state[1].runs) break;
-  }
-  let winner;
-  if (state[0].runs === state[1].runs) {
-    const pHome = home.spirit / (home.spirit + away.spirit);
-    winner = chance(pHome) ? 1 : 0;
-    log.push({ type: 'tie', text: `延長${MAX_INN}回でも決着つかず……抽選の結果、${teams[winner].name} が勝ち上がり！` });
-  } else winner = state[1].runs > state[0].runs ? 1 : 0;
-  const mi = teams[0].mine ? 0 : 1, oi = 1 - mi;
-  return {
-    away: { name: away.name, line: state[0].line, runs: state[0].runs, hits: state[0].hits, mine: away.mine },
-    home: { name: home.name, line: state[1].line, runs: state[1].runs, hits: state[1].hits, mine: home.mine },
-    winnerMine: teams[winner].mine, log, innings: Math.min(inning, MAX_INN),
-    my: {
-      runs: state[mi].runs, hits: state[mi].hits, hr: state[mi].hr, grandSlam: state[mi].grandSlam, maxDeficit: state[mi].maxDeficit,
-      oppRuns: state[oi].runs, oppHits: state[oi].hits, oppBaserunners: state[oi].baserunners, starterK: state[mi].starterK,
-      walkoffHR: walkoffHR && teams[1].mine,
-    },
-  };
+// ---------- 年間スケジュールと大会 ----------
+function newSeason(run) {
+  run.season = { year: run.year, entered: { natsu: true, aki: run.year < 3 }, done: {}, chikuRank: 0 };
 }
-
-// ---------- 大会 ----------
-function rivalLevel(run, tIndex, round) {
-  let lv = 33 + tIndex * 7.5 + round * 4.5;
+// 次の自分の試合（今日を含む）。なければ null
+function nextGame(run) {
+  if (run.tour && !run.tour.over) {
+    const c = COMPS[run.tour.id];
+    return { id: run.tour.id, round: run.tour.round, day: dayOf(...c.dates[run.tour.round]) };
+  }
+  let best = null;
+  for (const id of COMP_ORDER) {
+    if (!run.season.entered[id] || run.season.done[id]) continue;
+    const day = dayOf(...COMPS[id].dates[0]);
+    if (day < run.day) continue;
+    if (!best || day < best.day) best = { id, round: 0, day };
+  }
+  return best;
+}
+const gameToday = run => { const g = nextGame(run); return g && g.day === run.day ? g : null; };
+// あと何ターン（練習何回）で次の試合か。今日なら0
+function turnsUntil(run, day) {
+  let d = run.day, n = 0;
+  while (d < day && n < 99) { d = Math.min(d + TURN_DAYS, day); n++; }
+  return n;
+}
+function rivalLevel(run, id, round) {
+  const c = COMPS[id];
+  const months = (run.year - 1) * 12 + run.day / 30.4;
+  let lv = 33 + months * 1.15 + c.lv + round * c.step;
   if (run.school === 'weak') lv += 2;
   if (run.school === 'strong') lv += 3;
   return lv;
 }
-function startTournament(run) {
-  const t = TOURNAMENTS[run.tIndex];
-  const names = shuffle(RIVAL_SCHOOLS).slice(0, 4);
-  names.push(run.tIndex === TOURNAMENTS.length - 1 || chance(0.5) ? CHAMPION_SCHOOL : pick(RIVAL_SCHOOLS));
-  run.tour = { name: t.name, round: 0, opponents: names, games: [], over: false, won: false };
-  run.phase = 'tournament';
+function startComp(run, id) {
+  const c = COMPS[id], n = c.rounds.length;
+  const names = shuffle(RIVAL_SCHOOLS).slice(0, n);
+  if (c.national || (id === 'natsu' && run.year === 3) || chance(0.4)) names[n - 1] = CHAMPION_SCHOOL;
+  run.tour = { id, name: c.name, round: 0, opponents: names, games: [], over: false, won: false };
 }
-function playTournamentGame(run) {
+// 今日の試合の準備（シードを決めて保存。途中でリロードしても同じ試合を再現できる）
+function setupMatch(run, manual) {
+  const g = gameToday(run);
+  if (!g) return null;
+  if (!run.tour || run.tour.id !== g.id) startComp(run, g.id);
   const tour = run.tour;
-  const lv = rivalLevel(run, run.tIndex, tour.round) + (tour.opponents[tour.round] === CHAMPION_SCHOOL ? 5 : 0);
+  const opp = tour.opponents[tour.round];
+  const lv = rivalLevel(run, tour.id, tour.round) + (opp === CHAMPION_SCHOOL ? 5 : 0);
+  run.live = { seed: Math.floor(Math.random() * 2147483647), home: chance(0.5), lv: Math.round(lv * 10) / 10, opp, id: tour.id, round: tour.round, answers: [], autoAt: null, manual: !!manual };
+  return run.live;
+}
+function makeMatch(run) {
+  const L = run.live;
   const mine = buildMyTeam(run);
-  const rival = buildRivalTeam(tour.opponents[tour.round], lv);
-  const g = chance(0.5) ? simulateGame(mine, rival) : simulateGame(rival, mine);
-  g.round = ROUND_NAMES[tour.round];
-  g.rivalLevel = Math.round(lv);
-  tour.games.push(g);
+  const rival = buildRivalTeam(L.opp, L.lv, mulberry32((L.seed ^ 0x5bd1e995) >>> 0));
+  const m = L.home ? createMatch(mine, rival, L.seed) : createMatch(rival, mine, L.seed);
+  m.manual = L.manual;
+  return m;
+}
+// 試合に勝ったときのP: 勝ち進むほど、人気が高いほど、大きな大会ほど多い
+const winReward = (run, round, id) => Math.round((45 + round * 22) * (COMPS[id].national ? 2 : id === 'chiku' ? 1.4 : 1) * (1 + run.pop / 100));
+// 個人成績
+const STAT0 = () => ({ g: 0, pa: 0, ab: 0, h: 0, d: 0, t: 0, hr: 0, rbi: 0, r: 0, bb: 0, k: 0, sb: 0, sh: 0, pg: 0, outs: 0, bf: 0, ph: 0, pr: 0, pbb: 0, pk: 0, phr: 0, w: 0, l: 0 });
+function recordStats(run, g) {
+  const P = uid => run.players.find(p => p.uid === +uid);
+  for (const [uid, s] of Object.entries(g.box.bat)) {
+    const p = P(uid); if (!p) continue;
+    p.stats = Object.assign(STAT0(), p.stats);
+    p.stats.g++;
+    for (const k of BAT_KEYS) p.stats[k] += s[k];
+  }
+  for (const [uid, s] of Object.entries(g.box.pit)) {
+    const p = P(uid); if (!p || !s.bf) continue;
+    p.stats = Object.assign(STAT0(), p.stats);
+    p.stats.pg++;
+    for (const k of PIT_KEYS) p.stats[k] += s[k];
+  }
+  if (g.decision) { const p = P(g.decision.uid); if (p) p.stats[g.decision.w ? 'w' : 'l']++; }
+}
+const compResultText = (c, tour) => {
+  if (tour.won) return '優勝';
+  const r = tour.round, n = c.rounds.length;
+  if (r === n - 1) return '準優勝';
+  if (r === n - 2) return 'ベスト4';
+  if (c.rounds[r] === '準々決勝') return 'ベスト8';
+  return `${c.rounds[r]}敗退`;
+};
+// 試合の結果を反映する。戻り値: { g, end: 大会が終わったときの情報 }
+function finishMatch(run, meta, g) {
+  const tour = run.tour, c = COMPS[tour.id], L = run.live;
+  delete run.live;
+  g.round = c.rounds[tour.round]; g.compName = c.name; g.compId = tour.id; g.rivalLevel = Math.round(L.lv); g.opp = L.opp;
+  recordStats(run, g);
+  tour.games.push({ round: g.round, opp: L.opp, win: g.winnerMine, my: g.my.runs, op: g.my.oppRuns });
   const popMul = schoolOf(run).popMul;
   if (g.winnerMine) {
-    run.gameWins++; g.reward = winReward(run, tour.round); run.P += g.reward; run.pop = Math.min(100, Math.round(run.pop + 3 * popMul));
-    // 勝つと練習レベルの経験値が少し入る
+    run.gameWins++; g.reward = winReward(run, tour.round, tour.id); run.P += g.reward; run.pop = Math.min(100, Math.round(run.pop + 2 * popMul));
     for (const id of shuffle(Object.keys(run.plv)).slice(0, 2)) addPracticeXp(run, id, 1);
     tour.round++;
-    if (tour.round >= ROUND_NAMES.length) { tour.over = true; tour.won = true; run.titles++; run.P += TITLE_REWARD; run.pop = Math.min(100, Math.round(run.pop + 12 * popMul)); }
+    if (tour.round >= c.rounds.length) { tour.over = true; tour.won = true; run.titles++; run.P += c.reward; run.pop = Math.min(100, Math.round(run.pop + c.pop * popMul)); }
   } else {
-    tour.over = true; run.pop = Math.max(0, run.pop - 3);
+    tour.over = true; run.pop = Math.max(0, run.pop - 2);
   }
   run.players.forEach(p => { if (chance(0.2)) p.cond = clamp(p.cond + (g.winnerMine ? 1 : -1), -2, 2); });
-  return g;
+  return { g, end: tour.over ? endComp(run) : null };
 }
-function finishTournament(run) {
-  const tour = run.tour;
-  run.results.push({ name: tour.name, result: tour.won ? '優勝' : `${ROUND_NAMES[tour.round]}敗退` });
-  run.tIndex++;
+function endComp(run) {
+  const tour = run.tour, id = tour.id, c = COMPS[id];
+  const res = compResultText(c, tour);
+  run.results.push({ name: `${run.year}年 ${c.name}`, result: res, id, year: run.year, won: tour.won, wins: tour.round });
+  run.season.done[id] = res;
+  const info = { id, name: c.name, res, won: tour.won, next: null, summerEnd: false, final: false, title: tour.won ? c.title : null, reward: tour.won ? c.reward : 0 };
+  if (id === 'natsu' && tour.won) { run.season.entered.koshien = true; info.next = 'koshien'; }
+  if (id === 'aki' && tour.round >= c.rounds.length - 1) { run.season.entered.chiku = true; info.next = 'chiku'; }
+  if (id === 'chiku') {
+    run.season.chikuRank = tour.won ? 1 : tour.round === c.rounds.length - 1 ? 2 : tour.round === c.rounds.length - 2 ? 4 : 8;
+    if (tour.won) { run.season.entered.jingu = true; info.next = 'jingu'; }
+  }
+  if (tour.won && c.national) { run.natTitles = run.natTitles || {}; run.natTitles[id] = (run.natTitles[id] || 0) + 1; }
+  if (id === 'senbatsu' && tour.won) run.senbatsuWon = run.year;
+  if (id === 'koshien' && tour.won && run.senbatsuWon === run.year - 1) info.renpa = true; // 春夏連覇（3月の選抜→次の年度の夏）
+  if ((id === 'natsu' && !tour.won) || id === 'koshien') { info.summerEnd = true; if (run.year >= 3) info.final = true; }
   run.tour = null;
-  run.phase = 'week';
+  return info;
 }
-
-// ---------- 週の進行 ----------
-function advanceWeek(run, meta) {
-  const t = TOURNAMENTS[run.tIndex];
-  run.week++;
-  if (run.year === 3 && run.tIndex >= TOURNAMENTS.length) return { kind: 'final' };
-  if (run.week > WEEKS_PER_YEAR) {
-    run.year++; run.week = 1;
+// ターンを進める（練習と試合のあと）
+function advanceTurn(run, meta) {
+  const out = { kind: 'none', notes: [] };
+  if (run.year >= 3 && run.season.done.natsu && !nextGame(run)) return { kind: 'final', notes: [] };
+  let nd = run.day + TURN_DAYS;
+  const ng = nextGame(run);
+  if (ng && ng.day > run.day && ng.day < nd) nd = ng.day;
+  // 選抜の出場校発表（秋の地区大会の成績で決まる）
+  const ann = dayOf(...SENBATSU_ANNOUNCE);
+  if (run.day < ann && nd >= ann && run.season.chikuRank) {
+    const r = run.season.chikuRank;
+    const sel = r <= 2 || (r === 4 && chance(0.6));
+    if (sel) run.season.entered.senbatsu = true;
+    out.notes.push({ kind: 'senbatsu', selected: sel, rank: r });
+  }
+  run.turn = (run.turn || 0) + 1;
+  if (nd >= YEAR_DAYS) {
+    run.year++; run.day = 0;
     run.players.forEach(p => p.grade++);
     // 弱小校: 2年目から練習メニューが増える
     if (run.menus && run.year >= 2) for (const id of ['machine', 'catching', 'running', 'weight']) if (!run.menus.includes(id)) run.menus.push(id);
     if (run.menus && run.year >= 3) run.menus = null;
+    newSeason(run);
     offerStaff(run, meta);
     startRecruit(run, meta);
-    return { kind: 'recruit' };
+    out.kind = 'recruit';
+    return out;
   }
-  if (t && t.year === run.year && t.week === run.week) {
-    startTournament(run);
-    return { kind: 'tournament' };
-  }
-  return { kind: 'none' };
+  run.day = nd;
+  return out;
 }
 function graduate(run, meta) {
   const leaving = run.players.filter(p => p.grade >= 3);
@@ -1182,14 +1135,17 @@ function finalScore(run) {
   else if (bo >= 80) { draft = 1000; draftText = 'ドラフト上位指名！'; draftRank = 2; }
   else if (bo >= 72) { draft = 500; draftText = 'ドラフト下位指名'; draftRank = 4; }
   else if (bo >= 65) { draft = 200; draftText = '育成指名'; draftRank = 9; }
+  const compPts = run.results.reduce((a, r) => { const c = COMPS[r.id]; return c ? a + (r.wins || 0) * c.pts + (r.won ? c.titlePts : 0) : a; }, 0);
+  const nat = Object.values(run.natTitles || {}).reduce((a, b) => a + b, 0);
+  const kIn = run.results.filter(r => r.id === 'koshien' || r.id === 'senbatsu').length;
   const parts = [
-    { label: `優勝 ${run.titles}回`, v: run.titles * 1000 },
-    { label: `大会通算 ${run.gameWins}勝`, v: run.gameWins * 40 },
+    { label: `大会成績（通算${run.gameWins}勝・優勝${run.titles}回）`, v: compPts },
+    { label: `甲子園出場 ${kIn}回${nat ? `・全国優勝 ${nat}回` : ''}`, v: kIn * 300 },
     { label: `最終チーム力 ${tp}`, v: tp },
     { label: best ? `${best.icon}${best.name}：${draftText}` : draftText, v: draft },
   ];
   const total = parts.reduce((a, x) => a + x.v, 0);
-  const rank = total >= 9000 ? 'S' : total >= 7000 ? 'A' : total >= 5000 ? 'B' : total >= 3500 ? 'C' : 'D';
+  const rank = total >= 11000 ? 'S' : total >= 8000 ? 'A' : total >= 5500 ? 'B' : total >= 3800 ? 'C' : 'D';
   const stars = Math.round({ S: 200, A: 130, B: 90, C: 60, D: 40 }[rank] * schoolOf(run).starMult);
   return { parts, total, rank, stars, teamPower: tp, draftRank };
 }
@@ -1200,7 +1156,7 @@ function completeRun(run, meta) {
   meta.stars += fs.stars;
   const isBest = fs.total > meta.best;
   if (isBest) meta.best = fs.total;
-  meta.history.unshift({ no: meta.runs, school: run.school, total: fs.total, rank: fs.rank, titles: run.titles, chain: run.maxChain || 0, date: new Date().toISOString().slice(0, 10) });
+  meta.history.unshift({ no: meta.runs, school: run.school, total: fs.total, rank: fs.rank, titles: run.titles, nat: Object.values(run.natTitles || {}).reduce((a, b) => a + b, 0), cal: 2, chain: run.maxChain || 0, date: new Date().toISOString().slice(0, 10) });
   meta.history = meta.history.slice(0, 50);
   const unlocks = UNLOCK_MESSAGES.filter(u => u.runs > before && u.runs <= meta.runs).map(u => u.text);
   meta.pendingDraft = { slots: draftSlots(fs.rank), rank: fs.rank, cands: draftCandidates(run).slice(0, 12), chosen: [] };

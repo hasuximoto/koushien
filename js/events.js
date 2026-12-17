@@ -38,7 +38,7 @@ const EVENTS = [
       if (chance(clamp(teamPower(run) / 3000, 0.2, 0.85))) { run.P += 40; run.pop = Math.min(100, run.pop + 2); run.players.forEach(p => { if (!p.worn) bumpMain(p, 0.5); }); return '勝利！ Pを40獲得、人気と能力が少し上がった！'; }
       run.players.forEach(p => p.cond = clamp(p.cond - (chance(0.4) ? 1 : 0), -2, 2)); return '負けてしまった……調子を落とした選手がいる。';
     } },
-    { label: '断る', apply: () => '今週は練習に集中することにした。' },
+    { label: '断る', apply: () => '今は練習に集中することにした。' },
   ] }) },
   { id: 'e10', title: '朝練', rarity: 'normal', w: 6, make: run => ({ text: '早起きして朝練をすることにした。', choices: [
     { label: '全員参加（走力↑ 調子↓）', apply: () => { run.players.forEach(p => { if (!p.worn) { p.s.speed = Math.min(p.cap.speed, p.s.speed + 1); if (chance(0.3)) p.cond = clamp(p.cond - 1, -2, 2); } }); run.P += 20; return '全員の走力が少し上がった。眠そうな選手もいる……'; } },
