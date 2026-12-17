@@ -676,6 +676,26 @@ function maintain(run, p) {
   if (p.worn || run.P < c) return false;
   run.P -= c; p.tsuya = 100; return true;
 }
+// ---------- 一括強化 ----------
+// 一括限界突破の対象: 限界に達している本職の能力すべて。スタメン→能力の高い順に並べる（Pが足りないときはこの順に突破）
+function bulkLimitTargets(run) {
+  const starters = new Set(orderPlayers(run).map(x => x.p.uid));
+  const ps = run.players.filter(p => !p.worn).sort((a, b) => (starters.has(b.uid) - starters.has(a.uid)) || overall(b) - overall(a));
+  const out = [];
+  for (const p of ps) for (const k of mainKeys(p)) if (atCap(p, k) && canLimitBreak(p, k)) out.push({ p, k, cost: limitBreakCost(p, k, run) });
+  return out;
+}
+// くさりかけ（ツヤがこれ未満）の選手を一括で直す
+const ROT_LINE = 60;
+function bulkMaintainTargets(run, line = ROT_LINE) {
+  return run.players.filter(p => !p.worn && p.tsuya < line).sort((a, b) => a.tsuya - b.tsuya).map(p => ({ p, cost: maintainCost(p, run) }));
+}
+// 先頭から、Pが足りるぶんだけ実行する。実行した件数と使ったPを返す
+function runBulk(run, targets, fn) {
+  let n = 0, spent = 0;
+  for (const t of targets) { if (run.P < t.cost) continue; const before = run.P; if (fn(t)) { n++; spent += before - run.P; } }
+  return { n, spent };
+}
 function useItem(run, meta, itemId, p) {
   const item = ITEMS.find(i => i.id === itemId);
   if (meta.stars < item.cost) return { ok: false, msg: 'スターが足りません' };
