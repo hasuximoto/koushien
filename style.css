@@ -626,3 +626,13 @@ body[data-view="bulk"] #app { padding-bottom: 96px; }
 .ld small { grid-column: 1 / -1; font-size: 11px; color: var(--muted); font-weight: 700; }
 .ld b { font-family: var(--heavy); font-weight: normal; font-size: 18px; color: var(--red); }
 .ld span { font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* 試合での成長 */
+.growth h3 { margin: 0 0 6px; }
+.gr-row { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 2px 8px; align-items: baseline; padding: 4px 0; border-bottom: 1px dashed var(--border); font-size: 13px; }
+.gr-row:last-child { border-bottom: 0; }
+.gr-row .nm { white-space: nowrap; font-weight: 700; }
+.gr-row .gs { font-size: 12px; }
+.gr-row .gs b { margin-right: 4px; }
+.gr-tr { grid-column: 1 / -1; font-size: 12px; padding: 3px 6px; border-radius: 6px; }
+.gr-tr.good { background: #fff7df; }
+.gr-tr.bad { background: #fdeceb; }

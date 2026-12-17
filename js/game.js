@@ -955,7 +955,7 @@ function newSeason(run) {
 function nextGame(run) {
   if (run.tour && !run.tour.over) {
     const c = COMPS[run.tour.id];
-    return { id: run.tour.id, round: run.tour.round, day: dayOf(...c.dates[run.tour.round]) };
+    return { id: run.tour.id, round: run.tour.round, day: roundTurnDay(run.tour.id, run.tour.round) };
   }
   let best = null;
   for (const id of COMP_ORDER) {
@@ -969,10 +969,10 @@ function nextGame(run) {
 const gameToday = run => { const g = nextGame(run); return g && g.day === run.day ? g : null; };
 // あと何ターン（練習何回）で次の試合か。今日なら0
 function turnsUntil(run, day) {
-  let d = run.day, n = 0;
-  while (d < day && n < 99) { d = Math.min(d + TURN_DAYS, day); n++; }
-  return n;
+  return TURN_DAYS_OF_YEAR.filter(x => x > run.day && x <= day).length;
 }
+// 今日の次のターンの日（年をまたぐなら null）
+const nextTurnDay = day => { const x = TURN_DAYS_OF_YEAR.find(t => t > day); return x === undefined ? null : x; };
 function rivalLevel(run, id, round) {
   const c = COMPS[id];
   const months = (run.year - 1) * 12 + run.day / 30.4;
@@ -1026,6 +1026,71 @@ function recordStats(run, g) {
   }
   if (g.decision) { const p = P(g.decision.uid); if (p) p.stats[g.decision.w ? 'w' : 'l']++; }
 }
+// 試合での成長: 活躍に応じて能力が伸びる（限界まで。限界突破はしない）。
+// スゴイ活躍をすると低確率で特殊能力を習得、ひどい内容だと低確率でマイナスの特殊能力が付く
+const GAME_GOOD = [
+  // [条件, 系統（配列ならどれか）, 確率, 説明]
+  ['bat', s => s.hr >= 2, 'hr', 0.06, '1試合2本塁打'],
+  ['bat', s => s.h >= 4, 'contact', 0.03, '1試合4安打'],
+  ['bat', s => s.rbi >= 5, 'chance', 0.05, '1試合5打点'],
+  ['bat', s => s.sb >= 2, 'run', 0.08, '1試合2盗塁'],
+  ['bat', s => s.bb >= 3, 'eye', 0.06, '1試合3四球'],
+  ['pit', s => s.outs >= 27 && s.pr === 0, ['heavy', 'pinch'], 0.04, '完封'],
+  ['pit', s => s.pk >= 12, ['kshot', 'nobi'], 0.05, `1試合12奪三振`],
+  ['pit', s => s.outs >= 27 && s.pbb === 0, 'control', 0.03, '無四球完投'],
+  ['pit', s => s.outs >= 27, 'iron', 0.01, '完投'],
+];
+const GAME_BAD = [
+  ['bat', s => s.ab >= 4 && s.h === 0 && s.k >= 3, 'contact', 0.15, '1試合3三振・無安打'],
+  ['pit', s => s.pr >= 7, ['heavy', 'pinch'], 0.15, '1試合7失点'],
+  ['pit', s => s.pbb >= 6, 'control', 0.15, '1試合6四球'],
+];
+function gameGrowth(run, g) {
+  const out = [];
+  const P = uid => run.players.find(p => p.uid === +uid);
+  const uids = new Set(Object.keys(g.box.bat).concat(Object.keys(g.box.pit).filter(u => g.box.pit[u].bf)));
+  for (const uid of uids) {
+    const p = P(uid); if (!p || p.worn) continue;
+    const b = g.box.bat[uid], s = g.box.pit[uid] && g.box.pit[uid].bf ? g.box.pit[uid] : null;
+    const mk = mainKeys(p);
+    const mul = 0.12 * growMul(run, p) * (1 + p.cond * 0.08) * (p.awake > 0 ? 2 : 1) * (g.winnerMine ? 1.1 : 1);
+    const gains = {};
+    const add = (k, v) => {
+      if (v <= 0 || !(k in p.s) || (PITCH_KEYS.includes(k) && !(p.s[k] > 0))) return;
+      const amt = Math.min(Math.max(0, p.cap[k] - p.s[k]), v * mul * (mk.includes(k) ? 1 : p.subGrow) * rnd(0.8, 1.2));
+      if (amt > 0.05) { p.s[k] += amt; gains[k] = (gains[k] || 0) + amt; }
+    };
+    if (b) {
+      add('meet', 0.1 * b.pa + 0.5 * b.h);
+      add('power', 0.4 * (b.d + b.t) + 1.0 * b.hr + 0.15 * b.rbi);
+      add('speed', 0.05 * b.pa + 0.6 * b.sb + 0.3 * b.t);
+      const slot = (run.order || []).find(x => x.uid === p.uid);
+      if (slot && slot.pos !== '投') { add('field', 0.3); add('catch', 0.15); p.apt[slot.pos] = Math.min(100, p.apt[slot.pos] + 0.5); }
+    }
+    if (s) {
+      add('stam', s.outs * 0.04);
+      add('ctrl', Math.max(0, s.outs * 0.03 - s.pbb * 0.15));
+      add('velo', s.pk * 0.08);
+      for (const k of learnedPitches(p).slice(0, 2)) add(k, s.pk * 0.04 + s.outs * 0.01);
+    }
+    // 特殊能力（1試合で1つまで）
+    let trait = null;
+    const roll = (list, good) => {
+      for (const [kind, cond, fam, prob, why] of list) {
+        const st = kind === 'bat' ? b : s;
+        if (!st || !cond(st) || !chance(prob)) continue;
+        const f = Array.isArray(fam) ? pick(fam) : fam;
+        const r = good ? raiseTrait(p, f, { goldRate: 0.2, rainbowRate: 0.03 }) : (tlv(p, f) <= 0 ? lowerTrait(p, f) : null);
+        if (r) return Object.assign(r, { good, why });
+      }
+      return null;
+    };
+    trait = roll(GAME_GOOD, true) || roll(GAME_BAD, false);
+    const total = Object.values(gains).reduce((a, x) => a + x, 0);
+    if (total > 0 || trait) out.push({ uid: p.uid, gains, total, trait });
+  }
+  return out.sort((a, b) => !!b.trait - !!a.trait || b.total - a.total);
+}
 const compResultText = (c, tour) => {
   if (tour.won) return '優勝';
   const r = tour.round, n = c.rounds.length;
@@ -1040,6 +1105,7 @@ function finishMatch(run, meta, g) {
   delete run.live;
   g.round = c.rounds[tour.round]; g.compName = c.name; g.compId = tour.id; g.rivalLevel = Math.round(L.lv); g.opp = L.opp;
   recordStats(run, g);
+  g.growth = gameGrowth(run, g);
   tour.games.push({ round: g.round, opp: L.opp, win: g.winnerMine, my: g.my.runs, op: g.my.oppRuns });
   const popMul = schoolOf(run).popMul;
   if (g.winnerMine) {
@@ -1076,14 +1142,13 @@ function endComp(run) {
 function advanceTurn(run, meta) {
   const out = { kind: 'none', notes: [] };
   if (run.year >= 3 && run.season.done.natsu && !nextGame(run)) return { kind: 'final', notes: [] };
-  let nd = run.day + TURN_DAYS;
-  const ng = nextGame(run);
-  if (ng && ng.day > run.day && ng.day < nd) nd = ng.day;
+  const t = nextTurnDay(run.day);
+  const nd = t === null ? YEAR_DAYS : t;
   // 選抜の出場校発表（秋の地区大会の成績で決まる）
   const ann = dayOf(...SENBATSU_ANNOUNCE);
   if (run.day < ann && nd >= ann && run.season.chikuRank) {
     const r = run.season.chikuRank;
-    const sel = r <= 2 || (r === 4 && chance(0.6));
+    const sel = r <= 2 || (r === 4 && chance(0.25));
     if (sel) run.season.entered.senbatsu = true;
     out.notes.push({ kind: 'senbatsu', selected: sel, rank: r });
   }

@@ -129,7 +129,7 @@ function showHowto() {
   modal(`<h2>あそびかた</h2>
   <p>文房具たちの野球部を3年間育てて、大会優勝を目指すゲームです。</p>
   <h3>📅 1年の流れ</h3>
-  <p>1年は4月〜翌3月。ふだんは半月ごとに、練習メニューを選ぶ →（ミニゲーム）→ イベント → 次へ、と進みます。大会中は試合の日ごとに「練習 → 試合」です。</p>
+  <p>1年は4月〜翌3月で、練習は毎年31回（勝ち負けに関係なく同じ）。ふだんは半月ごとに、練習メニューを選ぶ →（ミニゲーム）→ イベント → 次へ、と進みます。大会期間中は2試合ごとに1ターンで「練習 → 1試合目 → 勝てば2試合目」。負けて大会を去っても、その期間は練習が続きます。</p>
   <ul>
     <li><b>夏</b>：🌻夏の地方大会（7月・6試合）→ 優勝すると 🏟️夏の甲子園（8月）</li>
     <li><b>秋</b>：🍁秋季県大会（9月）→ 決勝まで進むと 🍂地区大会（10月）→ 優勝すると ⛩️明治神宮大会（11月）</li>
@@ -138,6 +138,7 @@ function showHowto() {
   <p>3年生は夏の大会が終わると引退。3年目の夏が終わると最終スコアが決まります。</p>
   <h3>🏟️ 試合</h3>
   <p>試合は実況で進みます。「自分で采配」なら、チャンスで強攻・送りバント・スクイズ・盗塁・代打を、ピンチや投手がバテたときに継投を選べます。「結果まで」でいつでもおまかせにできます。試合後はスコア表、選手詳細の「成績」タブとチーム →「成績」で個人成績が見られます。</p>
+  <p>試合に出ると、活躍に応じて能力が少し伸びます（限界まで）。1試合2本塁打や完封のような<b>スゴイ活躍</b>をすると低確率で特殊能力を習得し、3三振や大量失点のような<b>ひどい内容</b>だと低確率でマイナスの特殊能力が付きます。</p>
   <h3>⚾ 練習ミニゲーム</h3>
   <p>1回3球。ボールが黄色いゾーンに入ったら<b>指を離して</b>スイング（押しっぱなしで待てます）。真ん中ほどPERFECT。<b>ゾーンが消える球は「ボール球」</b>で、見逃すとPERFECTです。</p>
   <p>3球とも成功するとChainがつながり、つなぐほど成長ボーナスが大きくなります（Chain100で×2.5）。<b>1球でもミスするとその回はChain 0扱い</b>で、Chainも途切れます。ミスしたときは、Pを払って1回だけやり直せます。結果はS〜Gの練習ランクにもなり、伸びに影響します。</p>
@@ -319,7 +320,7 @@ function nextEventInfo() {
   }
   if (run.year >= 3) return { text: '最終評価まで あと少し', sub: '', turns: -1 };
   const day = YEAR_DAYS + dayOf(...COMPS.natsu.dates[0]);
-  return { text: `🌻 来年の夏の地方大会`, sub: '7月', turns: Math.ceil((day - run.day) / TURN_DAYS) };
+  return { text: `🌻 来年の夏の地方大会`, sub: '7月', turns: TURN_DAYS_OF_YEAR.filter(x => x > run.day).length + TURN_DAYS_OF_YEAR.filter(x => x <= day - YEAR_DAYS).length };
 }
 function playerRow(p) {
   const low = p.tsuya < 30;
@@ -1211,10 +1212,23 @@ async function endLive(g) {
   ui.match = null;
   ui.matchEnd = res;
   checkAch({ kind: 'game', g });
+  (g.growth || []).forEach(x => { if (x.trait && x.trait.good) checkAch({ kind: 'trait', lv: x.trait.to }); });
   if (res.end && res.end.won) checkAch({ kind: 'title', id: res.end.id, school: run.school, renpa: res.end.renpa });
   save();
   if (ui.view === 'match') render();
   await flushAch();
+}
+// 試合での成長（能力の伸びと、活躍・不振で付いた特殊能力）
+function growthHTML(g) {
+  const list = (g.growth || []).filter(x => x.trait || x.total >= 0.15);
+  if (!list.length) return '';
+  const row = x => {
+    const p = findP(x.uid); if (!p) return '';
+    const gs = Object.entries(x.gains).filter(([, v]) => v >= 0.1).sort((a, b) => b[1] - a[1]).slice(0, 4).map(([k, v]) => `${STAT_LABEL[k]}<b class="cg">+${v.toFixed(1)}</b>`).join(' ');
+    const t = x.trait ? `<div class="gr-tr ${x.trait.good ? 'good' : 'bad'}">${x.trait.good ? '✨' : '😣'} ${x.trait.why}で「<span class="tag tr-${traitTier(x.trait.to)}">${traitName(x.trait.fam, x.trait.to)}</span>」${x.trait.good ? 'を習得！' : 'が付いてしまった……'}</div>` : '';
+    return `<div class="gr-row"><span class="nm">${p.icon}${p.name}</span><span class="gs">${gs || '<span class="muted">わずかに成長</span>'}</span>${t}</div>`;
+  };
+  return `<div class="card growth"><h3>📈 試合での成長</h3>${list.slice(0, 12).map(row).join('')}</div>`;
 }
 function renderMatchResult() {
   const { g, end } = ui.matchEnd;
@@ -1240,6 +1254,7 @@ function renderMatchResult() {
       ${g.log.length > 6 ? `<details class="gl-more"><summary>得点経過（${g.log.length}件）</summary>` : ''}<ul class="gamelog">${g.log.map(l => `<li class="${l.mine ? 'mine' : ''}">${l.text}</li>`).join('') || '<li>両チーム無得点の投手戦</li>'}</ul>${g.log.length > 6 ? '</details>' : ''}
     </div>
     ${endCard}
+    ${growthHTML(g)}
     <h3>スコア表</h3>
     ${boxHTML(g)}
     <div class="sticky-bottom"><button class="primary" style="width:100%" data-act="next">${end && end.final ? '最終評価へ' : '次へ'}</button></div>`;
@@ -1255,6 +1270,9 @@ async function afterMatch() {
     if (leaving.length) await modal(`<h2>🎓 3年生の引退</h2><p>夏の大会を最後に、3年生が引退します。おつかれさま！</p><ul>${leaving.map(p => `<li>${p.icon}${p.name} ${badge(overall(p))}</li>`).join('')}</ul>`, [{ label: 'ありがとう！', value: 1, cls: 'primary' }]);
     await showAutoJoined(added);
   }
+  // 同じターンにもう1試合（2試合目）があれば続けて
+  const gt = gameToday(run);
+  if (gt) { const c = COMPS[gt.id]; toast(`続けて${c.rounds[gt.round]}だ！`); return go('match'); }
   await proceedTurn();
 }
 // 次のターンへ（大会の日程・選抜の発表・新年度）
@@ -1437,11 +1455,12 @@ function autoTurn() {
     endOfWeek(run, meta);
     checkWeekAch();
   }
-  if (gameToday(run) || run.live) {
+  while (gameToday(run) || run.live) {
     if (!run.live) setupMatch(run, false);
     const g = runMatchAuto(makeMatch(run));
     const res = finishMatch(run, meta, g);
     checkAch({ kind: 'game', g });
+    (g.growth || []).forEach(x => { if (x.trait && x.trait.good) checkAch({ kind: 'trait', lv: x.trait.to }); });
     if (res.end) {
       if (res.end.won) checkAch({ kind: 'title', id: res.end.id, school: run.school, renpa: res.end.renpa });
       if (res.end.final) return { kind: 'final' };
