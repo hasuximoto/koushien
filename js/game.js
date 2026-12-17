@@ -656,6 +656,8 @@ const atCap = (p, k) => p.cap[k] > 0 && p.s[k] >= p.cap[k] - 0.5;
 const capSeen = (p, k) => !!(p.capNote && p.capNote[k]);
 // 本職の能力のうち限界に達しているもの
 const cappedKeys = p => mainKeys(p).filter(k => atCap(p, k));
+// 限界に達していて、まだ限界突破できる能力（突破を使い切った・最大値に達したものは除く）
+const breakableKeys = p => mainKeys(p).filter(k => atCap(p, k) && canLimitBreak(p, k));
 
 // ---------- Pを使った強化（突破力が高いほど安い） ----------
 const brkDiscount = (run, p) => clamp(1.35 - subv(run, p, 'brk') / 100 * 0.7, 0.55, 1.35);

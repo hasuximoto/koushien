@@ -291,7 +291,7 @@ function playerRow(p) {
       <div class="sub">${s ? `<span class="tag good">${s.no}番 ${s.pos}</span>` : '<span class="tag">控え</span>'}<span class="cond" title="${condName(p.cond)}">${condIcon(p.cond)}</span>
         ${p.worn ? '<span class="tag bad">ボロボロ</span>' : `<span class="bar ${low ? 'low' : ''}"><i style="width:${p.tsuya}%"></i></span>${low ? '<span class="tag bad">ツヤ注意</span>' : ''}`}
         ${p.awake ? '<span class="tag awake">覚醒中</span>' : ''}
-        ${(() => { const n = cappedKeys(p).length; return n ? `<span class="tag cap" title="限界に達している能力の数">限界${n}</span>` : ''; })()}
+        ${(() => { const n = p.worn ? 0 : breakableKeys(p).length; return n ? `<span class="tag cap" title="限界突破できる能力の数">限界${n}</span>` : ''; })()}
         ${trs.length ? `<span class="tr-dots">${trs.map(t => `<i class="d-${t.tier}"></i>`).join('')}</span>` : ''}
       </div></div>
     <div class="ranks" style="flex-direction:column;align-items:flex-end;gap:2px;font-size:11px"><span>野手${badge(overallF(p))}</span><span>投手${badge(overallP(p))}</span></div>
@@ -322,7 +322,7 @@ VIEWS.week = function renderWeek() {
   const coach = coachOf(run), mgr = managerOf(run);
   const comps = activeCompats(run);
   const starters = orderPlayers(run);
-  const capN = run.players.filter(p => cappedKeys(p).length).length;
+  const capN = run.players.filter(p => !p.worn && breakableKeys(p).length).length;
   const lowN = run.players.filter(p => !p.worn && p.tsuya < 30).length;
   const alert = capN ? `限界${capN}人` : lowN ? `ツヤ注意${lowN}人` : '';
   app.innerHTML = `
