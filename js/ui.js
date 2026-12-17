@@ -441,7 +441,7 @@ VIEWS.bulk = function renderBulk() {
     const allOn = ts.every(t => !b.off.includes(keyOf(t)));
     const head = `<button class="bk-p ${allOn ? 'on' : ''}" data-pk="${p.uid}"><span class="ck">${allOn ? '✔' : ''}</span><span class="ic">${p.icon}</span><span class="nm"><b>${p.name}</b><small>${p.grade}年・${posText(p)}${starters.has(p.uid) ? '・スタメン' : ''}</small></span>
       ${isLb ? '' : `<span class="bk-r"><span class="bar ${p.tsuya < 30 ? 'low' : ''}"><i style="width:${p.tsuya}%"></i></span><small>ツヤ${Math.floor(p.tsuya)}・${ts[0].cost}P</small></span>`}</button>`;
-    const stats = isLb ? `<div class="bk-stats">${ts.map(t => { const on = !b.off.includes(keyOf(t)); return `<button class="fchip ${on ? 'on' : ''}" data-k="${keyOf(t)}">${STAT_LABEL[t.k]} ${p.cap[t.k]}→${Math.min(STAT_MAX, p.cap[t.k] + 5)}<small>${t.cost}P</small></button>`; }).join('')}</div>` : '';
+    const stats = isLb ? `<div class="bk-stats">${ts.map(t => { const on = !b.off.includes(keyOf(t)); return `<button class="fchip ${on ? 'on' : ''}" data-k="${keyOf(t)}">${STAT_LABEL[t.k]} ${Math.round(p.cap[t.k])}→${Math.min(STAT_MAX, Math.round(p.cap[t.k]) + 5)}<small>${t.cost}P</small></button>`; }).join('')}</div>` : '';
     return `<div class="card bk-card">${head}${stats}</div>`;
   }).join('');
   app.innerHTML = `${topbar()}

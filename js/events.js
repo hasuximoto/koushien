@@ -87,7 +87,7 @@ const EVENTS = [
   { id: 'r08', title: '投げ込み志願', rarity: 'rare', w: 2.5, make: run => {
     const p = pick(run.players.filter(x => x.role === 'F' && overallP(x) < 45)); if (!p) return null;
     return { text: `${p.icon}${p.name}「ぼく、ピッチャーもやってみたいです！」`, choices: [
-      { label: '投手もやらせる', apply: () => { for (const k of ['velo', 'ctrl', 'stam']) { p.s[k] = Math.min(p.cap[k] + 8, p.s[k] + 8); p.cap[k] = Math.max(p.cap[k], p.s[k] + 15); } if (!learnedPitches(p).length) { const k = pick(PITCH_KEYS); p.s[k] = 20; p.cap[k] = 55; } p.subGrow = Math.max(p.subGrow, 0.7); return `${p.name} の投手能力が上がり、投手としても伸びやすくなった！`; } },
+      { label: '投手もやらせる', apply: () => { for (const k of ['velo', 'ctrl', 'stam']) { p.s[k] = Math.min(p.cap[k] + 8, p.s[k] + 8); p.cap[k] = Math.max(p.cap[k], Math.round(p.s[k]) + 15); } if (!learnedPitches(p).length) { const k = pick(PITCH_KEYS); p.s[k] = 20; p.cap[k] = 55; } p.subGrow = Math.max(p.subGrow, 0.7); return `${p.name} の投手能力が上がり、投手としても伸びやすくなった！`; } },
       { label: '野手に専念させる', apply: () => { bumpMain(p, 1.5); return `${p.name} の野手能力が少し上がった。`; } },
     ] };
   } },

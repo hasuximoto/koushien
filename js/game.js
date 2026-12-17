@@ -308,20 +308,24 @@ function makePlayer(run, tpl, grade, quality, meta) {
 }
 
 // 以前のバージョンのセーブデータを新形式に変換
+// 小数を確率で丸める（期待値は変わらない）
+const randRound = v => Math.floor(v) + (Math.random() < v - Math.floor(v) ? 1 : 0);
 function migratePlayer(p) {
   const tpl = PLAYER_TEMPLATES.find(t => t.id === p.tid);
   if (!tpl) return;
+  // 以前のバージョンで限界に小数が入っていたものを整数に
+  for (const k in p.cap) if (typeof p.cap[k] === 'number') p.cap[k] = Math.round(p.cap[k]);
   if (!p.apt) p.apt = genApt(tpl, 0);
   if (p.subGrow === undefined) { p.subGrow = subGrowOf(tpl); p.style = tpl.style; p.twoWay = tpl.style === '二刀流'; }
   // 旧「守備」→ 守備力・肩力・捕球、旧「変化球」→ 球種
   if (p.s.arm === undefined && p.s.field !== undefined) {
-    p.s.arm = clamp(p.s.field + (ARM_BY_POS[tpl.pos] || 0) * (tpl.role === 'F' ? 1 : 0), 5, STAT_MAX); p.cap.arm = Math.max(p.cap.field, p.s.arm + 5);
-    p.s.catch = clamp(p.s.field + (CATCH_BY_POS[tpl.pos] || 0) * (tpl.role === 'F' ? 1 : 0), 5, STAT_MAX); p.cap.catch = Math.max(p.cap.field, p.s.catch + 5);
+    p.s.arm = clamp(p.s.field + (ARM_BY_POS[tpl.pos] || 0) * (tpl.role === 'F' ? 1 : 0), 5, STAT_MAX); p.cap.arm = Math.max(p.cap.field, Math.round(p.s.arm) + 5);
+    p.s.catch = clamp(p.s.field + (CATCH_BY_POS[tpl.pos] || 0) * (tpl.role === 'F' ? 1 : 0), 5, STAT_MAX); p.cap.catch = Math.max(p.cap.field, Math.round(p.s.catch) + 5);
   }
   if (p.s.brk !== undefined) {
     const v = p.s.brk, c = p.cap.brk;
     for (const k of PITCH_KEYS) { p.s[k] = 0; p.cap[k] = 0; }
-    (PITCH_SET[tpl.id] || (tpl.role === 'P' ? ['sl'] : [])).forEach((k, i) => { p.s[k] = Math.max(5, v - i * 8); p.cap[k] = Math.max(p.s[k] + 5, c - i * 8); });
+    (PITCH_SET[tpl.id] || (tpl.role === 'P' ? ['sl'] : [])).forEach((k, i) => { p.s[k] = Math.max(5, v - i * 8); p.cap[k] = Math.round(Math.max(p.s[k] + 5, c - i * 8)); });
     delete p.s.brk; delete p.cap.brk;
   }
   if (ALL_KEYS.some(k => !(k in p.s))) fillSubStats(tpl, p.s, p.cap, (p.grade - 1) * 7);
@@ -701,7 +705,7 @@ function useItem(run, meta, itemId, p) {
   if (meta.stars < item.cost) return { ok: false, msg: 'スターが足りません' };
   let msg = '', gained = null;
   if (itemId === 'notebook') {
-    for (const k of mainKeys(p)) if (p.s[k] > 0) { p.s[k] = Math.min(STAT_MAX, p.s[k] + 4); p.cap[k] = Math.max(p.cap[k], p.s[k]); }
+    for (const k of mainKeys(p)) if (p.s[k] > 0) { p.s[k] = Math.min(STAT_MAX, p.s[k] + 4); p.cap[k] = Math.max(p.cap[k], Math.ceil(p.s[k])); }
     gained = raiseTrait(p, null, { goldRate: 0.5, rainbowRate: 0.1 });
     msg = `${p.name} の能力+4` + (gained ? `、「${traitName(gained.fam, gained.to)}」に！` : '');
   } else if (itemId === 'fix') {
@@ -796,7 +800,7 @@ function applyPractice(run, meta, practiceId, chainN, rank = 'C') {
         p.s[k] += room; total += room;
         if (p.cap[k] < STAT_MAX) {
           const br = brkMul(run, p) * 0.5 * w * (60 / Math.max(60, p.cap[k])) * Math.sqrt(mul) * (p.awake > 0 ? 2 : 1) * rnd(0.5, 1.2);
-          p.cap[k] = Math.min(STAT_MAX, p.cap[k] + br);
+          p.cap[k] = Math.min(STAT_MAX, p.cap[k] + randRound(br)); // 限界は整数（端数は確率で切り上げ）
           p.s[k] = Math.min(p.cap[k], p.s[k] + br * 0.6);
           total += br * 0.6;
           if (br > 0.8) report.breaks.push(p.uid);
