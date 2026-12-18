@@ -19,7 +19,9 @@ const tmpl = id => PLAYER_TEMPLATES.find(x => x.id === id);
 const posText = p => roleLabel(p);
 const aptTop = (p, n = 3) => POSITIONS.slice().sort((a, b) => p.apt[b] - p.apt[a]).slice(0, n).map(pos => `<span class="apt-c">${badge(p.apt[pos])}${POS_NAME[pos]}</span>`).join('');
 const genTag = p => (p.gen ? ` <span class="tag awake" title="ドラフト登録${p.gen}世代目">🎖️${p.gen}</span>` : '');
-const traitTag = t => `<span class="tag tr-${t.tier}" title="${t.desc}">${t.name}</span>`;
+// 名前の長さで文字の大きさを変えて、どのタイルも同じ大きさに収める
+const trLen = name => (name.length >= 8 ? ' tl3' : name.length >= 7 ? ' tl2' : name.length >= 6 ? ' tl1' : '');
+const traitTag = t => `<span class="tag trt tr-${t.tier}${trLen(t.name)}" title="${t.desc}">${t.name}</span>`;
 // 特殊能力を分類ごとにまとめる（本職の分類を先に）
 function traitGroups(p) {
   const order = p.role === 'P' ? ['P', 'F', '*'] : ['F', 'P', '*'];
@@ -240,7 +242,7 @@ function playerCard(c, opts = {}) {
       <div class="pc-name"><b>${c.name}</b>${genTag(c)}<span class="role">${posText(c)}</span></div>
       <div class="check">${opts.sel ? '✓' : ''}</div></div>
     <div class="mini-stats">${rows.join('')}</div>
-    <div class="pc-meta"><div class="pc-apt"><span class="pc-l">守備</span>${aptTop(c)}</div><div class="pc-sub"><span>成長${badge(c.sub.grow)}</span><span>突破${badge(c.sub.brk)}</span><span>くさりにくさ${badge(c.sub.rot)}</span></div></div>
+    <div class="pc-meta"><div class="pc-apt"><span class="pc-l">守備</span>${aptTop(c)}</div><div class="pc-sub"><span class="pc-l">素質</span><span class="apt-c">${badge(c.sub.grow)}成長</span><span class="apt-c">${badge(c.sub.brk)}突破</span><span class="apt-c">${badge(c.sub.rot)}<small class="pc-long">くさりにくさ</small></span></div></div>
     ${traitList(c).length ? `<div class="traits">${traitTags(c)}</div>` : ''}
     ${opts.note || ''}
   </button>`;
@@ -671,7 +673,7 @@ function showPlayer(uid, tab) {
   const trs = traitList(p);
   panes.T = `
     <div class="sec-h">特殊能力</div>
-    <div class="trait-box">${trs.length ? traitGroups(p).map(g => `<div class="trait-cat ${catCls(g.cat)}"><b>${TRAIT_CAT[g.cat].label}</b><small class="muted">${TRAIT_CAT[g.cat].when}</small></div><div class="trait-grid">${g.list.map(t => `<div class="trait tr-${t.tier}"><b>${t.name}</b><span>${t.desc}</span></div>`).join('')}</div>`).join('') : '<span class="muted">なし</span>'}</div>
+    <div class="trait-box">${trs.length ? traitGroups(p).map(g => `<div class="trait-cat ${catCls(g.cat)}"><b>${TRAIT_CAT[g.cat].label}</b><small class="muted">${TRAIT_CAT[g.cat].when}</small></div><div class="trt-grid">${g.list.map(t => `<button class="tag trt tr-${t.tier}${trLen(t.name)}" data-trd="${t.fam}">${t.name}</button>`).join('')}</div>`).join('') + '<div class="tr-desc muted">特殊能力をタップすると説明が出ます</div>' : '<span class="muted">なし</span>'}</div>
     <div class="sec-h">サブ能力</div>
     <div class="sub-grid">${SUB_KEYS.map(k => { const v = subv(run, p, k), bonus = v - p.sub[k]; return `<div title="${SUB_DESC[k]}"><span>${k === 'spirit' ? 'スピリット' : SUB_LABEL[k]}</span>${badge(v)}<small class="bonus ${bonus > 0 ? 'cg' : 'cb'}">${bonus ? `${bonus > 0 ? '+' : ''}${Math.round(bonus)}` : ''}</small></div>`; }).join('')}</div>
     <div class="sec-h">アイテム <span class="muted">（所持 ⭐${meta.stars}）</span></div>
@@ -720,6 +722,11 @@ function showPlayer(uid, tab) {
   const m = box.querySelector('[data-pa="maint"]');
   if (m) m.onclick = () => { if (maintain(run, p)) toast(`${p.name} がピカピカになった！`); refresh(); };
   box.querySelectorAll('[data-lb]').forEach(el => el.onclick = () => { if (limitBreak(run, p, el.dataset.lb)) toast(`${STAT_LABEL[el.dataset.lb]}の限界が上がった！`); refresh(); });
+  box.querySelectorAll('[data-trd]').forEach(el => el.onclick = () => {
+    const t = trs.find(x => x.fam === el.dataset.trd); const d = box.querySelector('.tr-desc');
+    box.querySelectorAll('[data-trd]').forEach(b => b.classList.toggle('on', b === el));
+    if (t && d) { d.innerHTML = `<b>${t.name}</b>：${t.desc}`; d.classList.remove('muted'); }
+  });
   box.querySelectorAll('[data-item]').forEach(el => el.onclick = () => {
     const r = useItem(run, meta, el.dataset.item, p); toast(r.msg);
     if (r.gained) checkAch({ kind: 'trait', lv: r.gained.to });
@@ -1312,9 +1319,9 @@ async function showFinal() {
       <div style="text-align:center;font-size:28px;font-weight:900">${res.total} 点 ${res.isBest ? '<span class="tag awake">ベスト更新！</span>' : ''}</div>
       <table class="score-table">${res.parts.map(x => `<tr><td>${x.label}</td><td>${x.v}</td></tr>`).join('')}</table>
     </div>
-    <div class="card"><h3>大会成績</h3>${results.map(r => `<div>${r.name}：<b>${r.result}</b></div>`).join('')}<div class="muted">最高Chain：${maxChain}</div></div>
+    <div class="card"><h3>大会成績</h3><table class="res-table">${results.map(r => { const m = r.name.match(/^([0-9]+年) (.*)$/); return `<tr class="${r.won ? 'won' : ''}"><td class="y">${m ? m[1] : ''}</td><td>${m ? m[2] : r.name}</td><td class="r">${r.result}</td></tr>`; }).join('')}</table><div class="muted">最高Chain：${maxChain}</div></div>
     <div class="card" style="text-align:center"><b>⭐ ${res.stars} スター獲得！</b><br><span class="muted">合計 ⭐${meta.stars}</span></div>
-    ${res.achs.length ? `<div class="card" style="border-color:var(--gold)"><h3>🏅 実績解除</h3>${res.achs.map(a => `<div>${a.name}　<span class="muted">${rewardText(a.reward)}</span></div>`).join('')}</div>` : ''}
+    ${res.achs.length ? `<div class="card" style="border-color:var(--gold)"><h3>🏅 実績解除</h3>${res.achs.map(a => `<div class="row-sb"><span>${a.name}</span><span class="muted">${rewardText(a.reward)}</span></div>`).join('')}</div>` : ''}
     ${res.unlocks.length ? `<div class="card" style="border-color:var(--gold)"><h3>🔓 ${meta.runs}周クリア！ 新要素解放</h3>${res.unlocks.map(u => `<p>${u}</p>`).join('')}</div>` : ''}
     <button class="primary" style="width:100%" data-act="draft">🎖️ ドラフト登録へ</button>`;
   window.scrollTo(0, 0);
