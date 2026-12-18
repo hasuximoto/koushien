@@ -345,7 +345,7 @@ function orderSummary() {
   const ord = orderPlayers(run);
   return `<div class="card">
     <div class="row"><b>スタメン</b><span class="muted">（${run.orderMode === 'manual' ? '手動' : 'おまかせ'}）</span><span class="spacer"></span><button class="small" data-act="order">📋 オーダー編集</button></div>
-    <div class="order-mini">${ord.map(({ p, pos }, i) => `<div><span class="muted">${i + 1}</span> <b>${POS_NAME[pos]}</b> ${p.icon}${p.name}${pos !== '投' && p.apt[pos] < 50 ? ' <span class="tag bad">不慣れ</span>' : ''}</div>`).join('')}</div>
+    <div class="order-mini">${ord.map(({ p, pos }, i) => `<div><span class="muted om-no">${i + 1}</span><b class="om-pos">${POS_NAME[pos]}</b>${p.icon}${p.name}${pos !== '投' && p.apt[pos] < 50 ? ' <span class="tag bad">不慣れ</span>' : ''}</div>`).join('')}</div>
   </div>`;
 }
 function practiceButton(pr) {
@@ -1551,7 +1551,7 @@ VIEWS.history = function renderHistory() {
   const sn = id => SCHOOL_TYPES.find(s => s.id === id).name;
   app.innerHTML = `${pageHead('📜 きろく')}
     <div class="card stats-strip"><div><span class="muted">周回</span><b>${meta.runs}</b></div><div><span class="muted">最高スコア</span><b>${meta.best}</b></div><div><span class="muted">通算優勝</span><b>${meta.history.reduce((a, h) => a + h.titles, 0)}</b></div></div>
-    ${meta.history.length ? `<table class="score-table">${meta.history.map(h => `<tr><td>${h.no}周目 <span class="muted">${sn(h.school)}・${h.date}</span><br>🏆×${h.titles}${h.chain ? `　🔗最高${h.chain}` : ''}</td><td><span class="badge ${rankCls(h.rank)}">${h.rank}</span> ${h.total}</td></tr>`).join('')}</table>` : '<p class="muted">まだ記録がありません。</p>'}`;
+    ${meta.history.length ? `<table class="score-table">${meta.history.map(h => `<tr><td>${h.no}周目 <span class="muted">${sn(h.school)}・${h.date}</span><br>🏆×${h.titles}${h.chain ? `　🔗最高${h.chain}` : ''}</td><td class="nw"><span class="badge ${rankCls(h.rank)}">${h.rank}</span> <span class="hist-n">${h.total}</span></td></tr>`).join('')}</table>` : '<p class="muted">まだ記録がありません。</p>'}`;
   bind({ back: () => go(run && ui.subBack === 'club' ? 'club' : 'title') });
 };
 
