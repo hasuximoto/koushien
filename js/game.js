@@ -32,6 +32,7 @@ function defaultMeta() {
     runs: 0, stars: 0, best: 0, history: [], draft: {}, settings: { autoPractice: false },
     dex: { players: {}, coaches: {}, managers: {}, compats: {}, traits: {}, events: {} },
     ach: {}, tickets: { scout: 0, rscout: 0 },
+    beat: {}, // 勝った相手校 { 学校id: 初めて勝った周回（meta.runs） }。次の周回からその学校の選手が入部できる
   };
 }
 function migrateMeta(m) {
@@ -57,7 +58,8 @@ function loadRun() { try { return JSON.parse(localStorage.getItem(RUN_KEY)); } c
 function saveRun(run) { try { localStorage.setItem(RUN_KEY, JSON.stringify(run, (k, v) => (k.startsWith('_') ? undefined : v))); } catch (e) { } }
 function clearRun() { try { localStorage.removeItem(RUN_KEY); } catch (e) { } }
 
-const unlockedTemplates = meta => PLAYER_TEMPLATES.filter(t => t.unlock <= meta.runs);
+const schoolOpen = (meta, school) => meta.beat && meta.beat[school] !== undefined && meta.beat[school] < meta.runs;
+const unlockedTemplates = meta => PLAYER_TEMPLATES.filter(t => (t.school ? schoolOpen(meta, t.school) : t.unlock <= meta.runs));
 const unlockedCoaches = meta => COACHES.filter(c => c.unlock <= meta.runs);
 const unlockedManagers = meta => MANAGERS.filter(c => c.unlock <= meta.runs);
 const legendScoutUnlocked = meta => meta.runs >= 4;
@@ -181,6 +183,8 @@ function activeCompats(run) {
   _compatCache.set(run, { key, list, eff });
   return list;
 }
+// 発動中の相性を図鑑に記録（新しく記録したら true）
+function dexCompats(run, meta) { let n = false; for (const c of activeCompats(run)) if (dexAdd(meta, 'compats', c.id)) n = true; return n; }
 function compatEff(run, p) { activeCompats(run); return _compatCache.get(run).eff[p.tid] || {}; }
 // 実効サブ能力（本人＋相性＋スタッフ）
 function subv(run, p, k) { return clamp(p.sub[k] + (compatEff(run, p)[k] || 0) + staffBonus(run, k), 0, SUB_MAX); }
@@ -313,6 +317,7 @@ const randRound = v => Math.floor(v) + (Math.random() < v - Math.floor(v) ? 1 : 
 function migratePlayer(p) {
   const tpl = PLAYER_TEMPLATES.find(t => t.id === p.tid);
   if (!tpl) return;
+  p.icon = tpl.icon; // アイコンは常に最新の絵に
   // 以前のバージョンで限界に小数が入っていたものを整数に
   for (const k in p.cap) if (typeof p.cap[k] === 'number') p.cap[k] = Math.round(p.cap[k]);
   if (!p.apt) p.apt = genApt(tpl, 0);
@@ -515,7 +520,7 @@ function doScout(run, meta, kind, how) {
   run.recruit.candidates.push(...genCandidates(run, meta, sc.n, sc.q));
   return true;
 }
-const MAX_ROSTER = 15;
+const MAX_ROSTER = 18;
 function recruitValid(run) {
   const chosen = run.recruit.candidates.filter(c => run.recruit.chosen.includes(c.uid));
   if (run.players.length + chosen.length > MAX_ROSTER) return `部員は${MAX_ROSTER}人までです`;
@@ -550,7 +555,9 @@ function finishRecruit(run, meta) {
   run.players.forEach(p => dexAdd(meta, 'players', p.tid));
   run.recruit = null;
   run.phase = 'week';
-  return autoFill(run, meta);
+  const added = autoFill(run, meta);
+  dexCompats(run, meta);
+  return added;
 }
 
 // ---------- オーダー（打順・守備位置） ----------
@@ -947,6 +954,53 @@ function buildRivalTeam(name, level, rng) {
   return { name, mine: false, order, pitchers, spirit: 40 + level / 3, bunt: 0, steal: 0, catcherArm: level };
 }
 
+// 分野別の相手校: その学校の18人から、ポジションに合わせてスタメンと投手を組む。
+// 能力は選手それぞれの個性（得意・不得意の形）を保ったまま、相手の強さ（level）に合わせて伸ばす
+function buildSchoolTeam(def, level, rng) {
+  const R = rng || Math.random, rr = (a, b) => a + R() * (b - a);
+  const cl = (v, a, b) => Math.max(a, Math.min(b, v));
+  const all = PLAYER_TEMPLATES.filter(t => t.school === def.id);
+  const tierAdj = t => (t.tier - 2) * 2.5 - 2;
+  // 毎試合すこしだけ顔ぶれが変わる（控えの起用）
+  const pick = list => list.map(t => ({ t, k: t.tier * 10 + rr(0, 14) })).sort((a, b) => b.k - a.k).map(x => x.t);
+  const fielders = pick(all.filter(t => t.role === 'F')), pitchersT = pick(all.filter(t => t.role === 'P'));
+  const scaleF = t => {
+    const b = t.base, avg = (b.meet + b.power + b.speed + b.field) / 4, s = cl(level + tierAdj(t) + rr(-4, 4), 10, 115) / avg;
+    const v = x => Math.round(cl(x * s, 8, 120));
+    return { meet: v(b.meet), power: v(b.power), speed: v(b.speed), arm: v(b.arm), field: v(b.field) };
+  };
+  const toBat = (t, pos, i) => Object.assign({ uid: 'r' + t.id + i, name: t.name, icon: t.icon, pos, tr: convertOldTraits(t.traits), luck: 40 }, scaleF(t));
+  const toPit = t => {
+    const b = t.base, brk = Math.max(...PITCH_KEYS.map(k => b[k] || 0)), avg = (b.velo + b.ctrl + b.stam + brk) / 4;
+    const s = cl(level - 1 + tierAdj(t) + rr(-3, 4), 10, 118) / avg, v = x => Math.round(cl(x * s, 8, 120));
+    return { uid: 'rp' + t.id, name: t.name, icon: t.icon, velo: v(b.velo), ctrl: v(b.ctrl), stam: v(b.stam), brk: v(brk), tr: convertOldTraits(t.traits), lead: 0 };
+  };
+  // ポジションごとに本職を優先して埋める（守備の要から）
+  const order = [], used = new Set();
+  for (const pos of ['捕', '遊', '中', '二', '三', '一', '右', '左']) {
+    const t = fielders.find(x => !used.has(x.id) && x.pos === pos) || fielders.find(x => !used.has(x.id));
+    if (!t) continue;
+    used.add(t.id);
+    const e = toBat(t, pos, order.length);
+    e.field = Math.round(e.field * aptFactor(t.pos === pos ? 80 : 55));
+    order.push(e);
+  }
+  // 打順: 4番に長打、1・2番に足と巧打
+  const byPow = order.slice().sort((a, b) => b.power - a.power), byRun = order.slice().sort((a, b) => (b.speed + b.meet) - (a.speed + a.meet));
+  const lineup = [];
+  const take = e => { if (e && !lineup.includes(e)) lineup.push(e); };
+  take(byRun[0]); take(byRun.find(e => !lineup.includes(e)));
+  const four = byPow.find(e => !lineup.includes(e));
+  const rest = order.filter(e => !lineup.includes(e) && e !== four).sort((a, b) => (b.meet + b.power) - (a.meet + a.power));
+  lineup.push(rest.shift()); lineup.push(four); lineup.push(...rest);
+  const pitchers = pitchersT.slice(0, 3).map(toPit);
+  if (pitchers[1]) for (const k of ['velo', 'ctrl', 'stam', 'brk']) pitchers[1][k] -= 4;
+  const ace = pitchersT[0];
+  lineup.push({ uid: 'rb' + (ace ? ace.id : 'x'), name: ace ? ace.name : '投手', icon: ace ? ace.icon : '🧢', pos: '投', meet: 22, power: 22, speed: 25, arm: 40, field: 30, tr: {}, luck: 40 });
+  const bench = fielders.filter(t => !used.has(t.id)).slice(0, 5).map((t, i) => toBat(t, t.pos, 20 + i));
+  return { name: def.name, mine: false, order: lineup, pitchers, bench, spirit: 40 + level / 3, bunt: def.bunt || 0, steal: def.steal || 0, catcherArm: lineup.find(e => e.pos === '捕') ? lineup.find(e => e.pos === '捕').arm : level };
+}
+
 // ---------- 年間スケジュールと大会 ----------
 function newSeason(run) {
   run.season = { year: run.year, entered: { natsu: true, aki: run.year < 3 }, done: {}, chikuRank: 0 };
@@ -994,14 +1048,16 @@ function setupMatch(run, manual) {
   if (!run.tour || run.tour.id !== g.id) startComp(run, g.id);
   const tour = run.tour;
   const opp = tour.opponents[tour.round];
-  const lv = rivalLevel(run, tour.id, tour.round) + (opp === CHAMPION_SCHOOL ? 5 : 0);
+  const rd = rivalDefByName(opp);
+  const lv = rivalLevel(run, tour.id, tour.round) + (rd ? rd.lv : opp === CHAMPION_SCHOOL ? 5 : 0);
   run.live = { seed: Math.floor(Math.random() * 2147483647), home: chance(0.5), lv: Math.round(lv * 10) / 10, opp, id: tour.id, round: tour.round, answers: [], autoAt: null, manual: !!manual };
   return run.live;
 }
 function makeMatch(run) {
   const L = run.live;
   const mine = buildMyTeam(run);
-  const rival = buildRivalTeam(L.opp, L.lv, mulberry32((L.seed ^ 0x5bd1e995) >>> 0));
+  const rng = mulberry32((L.seed ^ 0x5bd1e995) >>> 0), rd = rivalDefByName(L.opp);
+  const rival = rd ? buildSchoolTeam(rd, L.lv, rng) : buildRivalTeam(L.opp, L.lv, rng);
   const m = L.home ? createMatch(mine, rival, L.seed) : createMatch(rival, mine, L.seed);
   m.manual = L.manual;
   return m;
@@ -1108,6 +1164,14 @@ function finishMatch(run, meta, g) {
   g.growth = gameGrowth(run, g);
   tour.games.push({ round: g.round, opp: L.opp, win: g.winnerMine, my: g.my.runs, op: g.my.oppRuns });
   const popMul = schoolOf(run).popMul;
+  // 相手校に初めて勝ったら記録（次の周回からその学校の選手が入部できる）
+  const rd = rivalDefByName(L.opp);
+  if (g.winnerMine && rd && meta.beat[rd.id] === undefined) { meta.beat[rd.id] = meta.runs; g.newSchool = rd.name; }
+  // 対戦した相手校の選手は図鑑に記録（出会った扱い）
+  if (rd && g.box) {
+    const names = new Set([...(g.box.batOrder || []), ...(g.box.pitOrder || [])].map(x => x.name));
+    PLAYER_TEMPLATES.filter(t => t.school === rd.id && names.has(t.name)).forEach(t => dexAdd(meta, 'players', t.id));
+  }
   if (g.winnerMine) {
     run.gameWins++; g.reward = winReward(run, tour.round, tour.id); run.P += g.reward; run.pop = Math.min(100, Math.round(run.pop + 2 * popMul));
     for (const id of shuffle(Object.keys(run.plv)).slice(0, 2)) addPracticeXp(run, id, 1);

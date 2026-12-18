@@ -37,7 +37,7 @@ function slotOf(p) {
   const i = run.order.findIndex(s => s.uid === p.uid);
   return i < 0 ? null : { no: i + 1, pos: run.order[i].pos };
 }
-function save() { if (run) saveRun(run); saveMeta(meta); }
+function save() { if (run) { dexCompats(run, meta); saveRun(run); } saveMeta(meta); }
 
 function toast(msg) {
   const t = $('#toast'); t.innerHTML = msg; t.classList.remove('hidden');
@@ -365,6 +365,7 @@ function practiceButton(pr) {
 VIEWS.week = function renderWeek() {
   const ne = nextEventInfo();
   const coach = coachOf(run), mgr = managerOf(run);
+  if (dexCompats(run, meta)) { checkAch({ kind: 'dex' }); save(); }
   const comps = activeCompats(run);
   const starters = orderPlayers(run);
   const capN = run.players.filter(p => !p.worn && breakableKeys(p).length).length;
@@ -588,7 +589,7 @@ VIEWS.compat = function renderCompat() {
   const comps = activeCompats(run);
   const nameOf = id => { const t = tmpl(id); return `${t.icon}${t.name}`; };
   const have = new Set(run.players.map(p => p.tid));
-  comps.forEach(c => dexAdd(meta, 'compats', c.id));
+  dexCompats(run, meta);
   checkAch({ kind: 'dex' });
   save();
   app.innerHTML = `${topbar()}
@@ -1258,7 +1259,7 @@ function renderMatchResult() {
     <h2>${c.icon} ${c.name} ${g.round}</h2>
     <div class="card">
       <div class="muted">vs ${g.opp}（相手の強さ ${badge(g.rivalLevel)}）</div>
-      <div class="result-big ${g.winnerMine ? 'win' : 'lose'}">${g.winnerMine ? '勝利！' : '敗戦……'}</div>${g.winnerMine && g.reward ? `<p style="text-align:center;margin:0">💰 +${g.reward}P</p>` : ''}
+      <div class="result-big ${g.winnerMine ? 'win' : 'lose'}">${g.winnerMine ? '勝利！' : '敗戦……'}</div>${g.winnerMine && g.reward ? `<p style="text-align:center;margin:0">💰 +${g.reward}P</p>` : ''}${g.newSchool ? `<p class="new-school">🔓 ${g.newSchool}に初勝利！ 次の周回から${g.newSchool}の選手が入部してくれるようになります</p>` : ''}
       ${scoreboardHTML(g)}
       ${g.log.length > 6 ? `<details class="gl-more"><summary>得点経過（${g.log.length}件）</summary>` : ''}<ul class="gamelog">${g.log.map(l => `<li class="${l.mine ? 'mine' : ''}">${l.text}</li>`).join('') || '<li>両チーム無得点の投手戦</li>'}</ul>${g.log.length > 6 ? '</details>' : ''}
     </div>
@@ -1377,11 +1378,19 @@ VIEWS.dex = function renderDex() {
   const pct = k => (k === 'draft' ? '' : `${Math.floor(dexPct(meta, k))}%`);
   const nameOf = id => { const t = tmpl(id); return d.players[id] ? `${t.icon}${t.name}` : '？？？'; };
   let body = '';
-  if (tab === 'players') body = `<div class="dex">${PLAYER_TEMPLATES.map(t => {
-    const seen = d.players[t.id], unlocked = t.unlock <= meta.runs;
-    const gen = meta.draft[t.id] ? meta.draft[t.id].gen : 0;
-    return `<div class="${seen ? 'tap' : 'locked'}" ${seen ? `data-tpl="${t.id}"` : ''}>${gen ? `<i class="dgen">🎖️${gen}</i>` : ''}<span class="ic">${seen ? t.icon : '❔'}</span>${seen ? t.name : unlocked ? '未遭遇' : `${t.unlock}周で解放`}<br><span class="muted">${seen ? (t.style || (t.role === 'P' ? '投手' : '野手')) + '・★' + t.tier : ''}</span></div>`;
-  }).join('')}</div>`;
+  if (tab === 'players') {
+    // 文房具と、相手校ごとに分けて並べる
+    const cell = t => {
+      const seen = d.players[t.id], unlocked = t.school ? schoolOpen(meta, t.school) : t.unlock <= meta.runs;
+      const gen = meta.draft[t.id] ? meta.draft[t.id].gen : 0;
+      return `<div class="${seen ? 'tap' : 'locked'}" ${seen ? `data-tpl="${t.id}"` : ''}>${gen ? `<i class="dgen">🎖️${gen}</i>` : ''}<span class="ic">${seen ? t.icon : '❔'}</span>${seen ? t.name : unlocked ? '未遭遇' : t.school ? '未解放' : `${t.unlock}周で解放`}<br><span class="muted">${seen ? (t.style || (t.role === 'P' ? '投手' : '野手')) + '・★' + t.tier : ''}</span></div>`;
+    };
+    const groups = [{ label: '✏️ 文房具', list: PLAYER_TEMPLATES.filter(t => !t.school), note: '' }].concat(RIVAL_SCHOOL_DEFS.map(s => ({
+      label: `🏫 ${s.name}`, list: PLAYER_TEMPLATES.filter(t => t.school === s.id),
+      note: schoolOpen(meta, s.id) ? '入部OK' : meta.beat && meta.beat[s.id] !== undefined ? '次の周回から入部' : '勝つと次の周回から入部',
+    })));
+    body = groups.map(g => `<h3 class="dex-h">${g.label}<small>${g.list.filter(t => d.players[t.id]).length}/${g.list.length}</small>${g.note ? `<span class="dex-note">${g.note}</span>` : ''}</h3><div class="dex">${g.list.map(cell).join('')}</div>`).join('');
+  }
   else if (tab === 'coaches' || tab === 'managers') {
     const list = tab === 'coaches' ? COACHES : MANAGERS;
     body = list.map(s => d[tab][s.id]
@@ -1524,7 +1533,7 @@ function showTemplate(id) {
   const pitchNone = t.role === 'P' || t.sub ? PITCH_KEYS.filter(k => !pf.stat[k]).map(k => STAT_LABEL[k]) : [];
   modal(`
     <div class="tp-head"><span class="ic">${t.icon}</span><div><h2 style="margin:0">${t.name}${pf.gen ? ` <span class="tag awake">🎖️${pf.gen}世代目</span>` : ''}</h2>
-      <div class="muted">${t.style || (t.role === 'P' ? '投手' : '野手')}・★${t.tier}${t.unlock ? `・${t.unlock}周で解放` : ''}</div></div></div>
+      <div class="muted">${t.style || (t.role === 'P' ? '投手' : '野手')}・★${t.tier}${t.school ? `・${RIVAL_SCHOOL_DEFS.find(s => s.id === t.school).name}` : t.unlock ? `・${t.unlock}周で解放` : ''}</div></div></div>
     <p class="muted" style="font-size:12px">1年生が入部希望で入ってくるときの目安です（実際は個体差やスカウトの種類で上下します）。<br>
       ${pf.gen ? `ドラフト登録${pf.gen}世代目なので、本職の初期能力と限界が<b>+${pf.db}</b>されています。` : 'まだドラフト登録されていないので、初期＝現在です。'}</p>
     <table class="tp-table">

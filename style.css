@@ -700,3 +700,11 @@ body[data-view="bulk"] #app { padding-bottom: 96px; }
 .pc-long { font-size: 10.5px; letter-spacing: -.6px; white-space: nowrap; }
 /* 特殊能力の列も守備・素質の列にそろえる */
 .pcard .trrow { font-size: 12px; grid-template-columns: 2.4em minmax(0, 1fr); gap: 4px; }
+
+/* 相手校に初勝利したときのお知らせ */
+.new-school { margin: 6px 0 0; padding: 6px 8px; border-radius: 8px; background: #fff6d6; border: 1px solid var(--gold, #e3b448); font-size: 12.5px; font-weight: 700; text-align: center; }
+
+/* 図鑑: 文房具・相手校ごとの見出し */
+.dex-h { display: flex; align-items: baseline; gap: 6px; margin: 14px 0 6px; font-size: 14px; }
+.dex-h small { font-size: 11px; color: var(--muted, #8a7f72); font-weight: 700; }
+.dex-h .dex-note { margin-left: auto; font-size: 10.5px; font-weight: 700; padding: 1px 6px; border-radius: 6px; background: #f3ede3; color: #6d5f50; }

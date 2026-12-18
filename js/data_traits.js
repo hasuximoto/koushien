@@ -46,6 +46,10 @@ const OLD_TRAIT_MAP = {
 // 旧形式（キーの配列）→ 新形式（{系統: 段階}）
 function convertOldTraits(arr) {
   const tr = {};
-  for (const k of arr || []) { const m = OLD_TRAIT_MAP[k]; if (m) tr[m[0]] = m[1]; }
+  for (const k of arr || []) {
+    // '系統:段階' 形式（data_roster.js）
+    if (k.includes(':')) { const [f, lv] = k.split(':'); if (TRAIT_FAMILIES[f]) tr[f] = +lv; continue; }
+    const m = OLD_TRAIT_MAP[k]; if (m) tr[m[0]] = m[1];
+  }
   return tr;
 }

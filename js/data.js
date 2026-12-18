@@ -1,6 +1,6 @@
 // ===== ぶんぐナイン ゲームデータ =====
 // ゲームのバージョン（更新したら上げる。タイトル画面に表示）
-const GAME_VERSION = '0.0.14';
+const GAME_VERSION = '0.0.15';
 // 選手テンプレート: [id, 名前, アイコン, 役割(P/F), 守備位置, ティア(1-4), 能力a,b,c,d, 成長力, 突破力, すりへりやすさ(1-4), 特殊能力[], 解放周回]
 // 野手(F)の能力: ミート, パワー, 走力, 守備 / 投手(P)の能力: 球速, コントロール, スタミナ, 変化球
 const PLAYER_TEMPLATES_RAW = [
@@ -48,7 +48,7 @@ const PLAYER_TEMPLATES_RAW = [
   ['nib', 'つけペン', '✒️', 'P', '投', 3, 50, 44, 44, 46, 1.05, 1.1, 2, ['nobi'], 11],
   ['kakizome', 'かきぞめ', '📝', 'F', '右', 3, 46, 52, 40, 38, 1.05, 1.1, 3, ['slugger'], 13],
   ['trophy', 'でんせつのぶんちん', '🏆', 'F', '中', 4, 58, 58, 52, 54, 1.1, 1.2, 1, ['slugger', 'chance', 'speedster'], 20],
-];
+].concat(ROSTER_ROWS); // 追加分（新しい文房具・相手校の選手）は data_roster.js
 
 // メインでない側の能力（二刀流・準二刀流）。[a,b,c,d, 種別]
 // 投手メインなら野手能力(ミート,パワー,走力,守備)、野手メインなら投手能力(球速,コントロール,スタミナ,変化球)
@@ -62,6 +62,7 @@ const SUB_STATS = {
   nib: [46, 50, 40, 40, '二刀流'],
   kakizome: [52, 40, 44, 40, '二刀流'],
   trophy: [50, 50, 50, 50, '二刀流'],
+  ...ROSTER_SUB,
 };
 
 // 守備位置（投手は別枠）
@@ -98,6 +99,7 @@ const PITCH_SET = {
   scroll: ['cv', 'sl', 'fk'], quill: ['sl', 'fk'], nib: ['sl', 'sh'],
   // 野手メインの二刀流・準二刀流
   scissors: ['sl'], kakizome: ['fk'], trophy: ['sl', 'cv'],
+  ...ROSTER_PITCH,
 };
 // 守備位置ごとの肩力・捕球の傾向（野手の守備力からの差）
 const ARM_BY_POS = { 捕: 4, 一: -6, 二: -2, 三: 6, 遊: 4, 左: -2, 中: 4, 右: 8 };
@@ -116,22 +118,20 @@ const PLAYER_TEMPLATES = PLAYER_TEMPLATES_RAW.map(r => {
   const sub = SUB_STATS[r[0]];
   const F = r[3] === 'F', id = r[0];
   return {
-    id, name: r[1], icon: r[2], role: r[3], pos: r[4], tier: r[5],
+    id, name: r[1], icon: iconTag(id) || r[2], role: r[3], pos: r[4], tier: r[5],
     base: F ? expandF(r[6], r[7], r[8], r[9], r[4]) : expandP(id, r[6], r[7], r[8], r[9]),
     // メインでない側の能力（二刀流・準二刀流のみ指定あり）
     sub: sub ? (F ? expandP(id, sub[0], sub[1], sub[2], sub[3]) : expandF(sub[0], sub[1], sub[2], sub[3], '中')) : null,
     style: sub ? sub[4] : null,
     grow: r[10], brk: r[11], wear: r[12], traits: r[13], unlock: r[14],
+    school: r[15] || null, // 相手校の選手（その学校に勝った次の周回から入部できる）
   };
 });
 
-// 対戦校の名前
-const RIVAL_SCHOOLS = [
-  '筆箱学園', '製図工業', '書道館', '印刷大附属', '学習帳高校', '画材実業', '紙問屋商業', '消しカス第一',
-  '鉛筆山高校', '定規ヶ丘', '文鎮学院', '墨田インク', '方眼紙北', 'セロハン南', '朱肉商業', '原稿用紙学園',
-  'ホッチキス工業', 'マーカー台', '黒板中央', 'チョーク学園', 'クレパス実業', '白紙高校',
-];
-const CHAMPION_SCHOOL = '王者・万年筆学院';
+// 対戦校（分野ごとの13校。定義は data_roster.js の RIVAL_SCHOOL_DEFS）
+const RIVAL_SCHOOLS = RIVAL_SCHOOL_DEFS.filter(s => !s.boss).map(s => s.name);
+const CHAMPION_SCHOOL = RIVAL_SCHOOL_DEFS.find(s => s.boss).name;
+const rivalDefByName = name => RIVAL_SCHOOL_DEFS.find(s => s.name === name) || null;
 
 const SCHOOL_TYPES = [
   // plv: 練習レベルの初期値 / judge: 練習の判定（PERFECTゾーンの広さ倍率） / popMul: 人気の上がりやすさ
