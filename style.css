@@ -211,7 +211,7 @@ h3 { font-size: 15px; }
 .srow .lb, .apt button { display: flex; flex-direction: column; align-items: center; line-height: 1.15; font-size: 11px; padding: 3px 2px; }
 .srow .lb small, .apt button small { font-size: 10px; opacity: .8; }
 .note { font-size: 12px; margin-top: 8px; }
-.apt-h { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 2px 4px; }
+.apt-h { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 0 3px; }
 .apt-h b { font-size: 12px; white-space: nowrap; }
 .apt.weak { background: #fdecea; }
 .trait-list { display: grid; gap: 6px; }
@@ -325,7 +325,7 @@ h3 { font-size: 15px; }
 .sub-grid small { font-size: 10px; }
 .srow .sl small.cg, .srow .sl small.cb { font-size: 10px; }
 .ms-c.wide small { white-space: nowrap; }
-.mini-stats .ms-row { grid-template-columns: 34px repeat(7, minmax(0, 1fr)); }
+.mini-stats .ms-row { grid-template-columns: 34px minmax(0, 1.6fr) repeat(6, minmax(0, 1fr)); }
 .mini-stats .ms-row .ms-c.wide { grid-column: span 3; }
 
 /* ===== 練習結果 ===== */
@@ -636,3 +636,30 @@ body[data-view="bulk"] #app { padding-bottom: 96px; }
 .gr-tr { grid-column: 1 / -1; font-size: 12px; padding: 3px 6px; border-radius: 6px; }
 .gr-tr.good { background: #fff7df; }
 .gr-tr.bad { background: #fdeceb; }
+/* 総合力（ランク＋数値） */
+.ovb { display: inline-flex; align-items: center; gap: 2px; white-space: nowrap; }
+.ov-n { display: inline-block; min-width: 2.1em; text-align: right; font-size: 12px; font-weight: 800; font-variant-numeric: tabular-nums; }
+.pd-sum .ov-n { font-size: 15px; }
+/* 文字数で位置がズレないように固定幅にする */
+.prow .otag { min-width: 7.6em; text-align: center; box-sizing: border-box; }
+.pc-meta { flex-direction: column; justify-content: flex-start; gap: 3px; }
+.pc-apt, .pc-sub { display: flex; align-items: center; gap: 4px; }
+.pc-l { width: 2.4em; flex: none; }
+.apt-c { display: inline-flex; align-items: center; gap: 3px; width: 7.6em; white-space: nowrap; }
+.pc-sub span { display: inline-flex; align-items: center; gap: 2px; margin-right: 8px; white-space: nowrap; }
+.bench-list { display: grid; grid-template-columns: minmax(0, 1fr) auto auto auto; gap: 2px 10px; font-size: 13px; align-items: center; }
+.bench-row { display: contents; }
+.bench-row .nm { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.bench-row > span { white-space: nowrap; }
+.hire-btn { min-width: 64px; }
+.scout-btn { min-width: 64px; }
+.sub-grid .bonus { display: inline-block; min-width: 2em; }
+.box td, .scoreboard td, .st-grid b, .score-table td { font-variant-numeric: tabular-nums; }
+.nw { white-space: nowrap; }
+.ord-st { display: inline-flex; flex-wrap: wrap; gap: 0 5px; font-size: 11px; }
+.ms-c .ov-n { min-width: 1.4em; }
+.apt-v { display: flex; align-items: center; justify-content: center; gap: 3px; margin: 2px 0; }
+.apt-h .now-l { font-size: 10px; color: var(--green); font-weight: 700; }
+.staff-stats { display: grid; grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)); gap: 3px 8px; }
+.apt { position: relative; }
+.apt-h .now-l { position: absolute; top: -7px; right: 4px; background: var(--green); color: #fff; border-radius: 4px; padding: 0 4px; line-height: 14px; }
