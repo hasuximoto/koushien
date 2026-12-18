@@ -368,7 +368,7 @@ function iconSvg(id, size) {
 const iconTag = id => (ICON_ART[id] ? `<i class="pi pi-${id}"></i>` : null);
 (function injectIconCSS() {
   if (typeof document === 'undefined') return;
-  const css = ['.pi{display:inline-block;width:1.3em;height:1.3em;vertical-align:-.3em;background:center/contain no-repeat;flex:none}']
-    .concat(Object.keys(ICON_ART).map(id => `.pi-${id}{background-image:url("data:image/svg+xml,${encodeURIComponent(iconSvg(id).replace(' class="ico"', ' xmlns="http://www.w3.org/2000/svg"'))}")}`));
+  const css = ['i.pi{display:inline-block;width:1.3em;height:1.3em;vertical-align:-.3em;background:transparent center/contain no-repeat;border:0;border-radius:0;box-shadow:none;padding:0;margin:0;flex:none}']
+    .concat(Object.keys(ICON_ART).map(id => `i.pi.pi-${id}{background-image:url("data:image/svg+xml,${encodeURIComponent(iconSvg(id).replace(' class="ico"', ' xmlns="http://www.w3.org/2000/svg"'))}")}`));
   const s = document.createElement('style'); s.textContent = css.join('\n'); document.head.appendChild(s);
 })();

@@ -466,11 +466,11 @@ body[data-view="practice"] .pbtn .d { display: -webkit-box; -webkit-line-clamp: 
 .field .line { stroke: #fff; stroke-width: .6; fill: none; opacity: .85; }
 .field .base { fill: #fff; }
 .fm { position: absolute; transform: translate(-50%, -50%); display: flex; flex-direction: column; align-items: center; pointer-events: none; }
-.fm i { font-style: normal; width: 30px; height: 30px; border-radius: 50%; background: #fff; border: 2px solid var(--ink); display: flex; align-items: center; justify-content: center; font-size: 18px; line-height: 1; box-shadow: 0 2px 0 rgba(0, 0, 0, .35); }
+.fm > i { font-style: normal; width: 30px; height: 30px; border-radius: 50%; background: #fff; border: 2px solid var(--ink); display: flex; align-items: center; justify-content: center; font-size: 18px; line-height: 1; box-shadow: 0 2px 0 rgba(0, 0, 0, .35); }
 .fm small { margin-top: 1px; font-size: 9.5px; font-weight: 700; color: #fff; background: rgba(0, 0, 0, .6); border-radius: 3px; padding: 0 4px; white-space: nowrap; max-width: 72px; overflow: hidden; text-overflow: ellipsis; }
 .fm em { position: absolute; top: -4px; right: -6px; font-style: normal; font-size: 10px; font-weight: 900; text-shadow: 0 0 2px #fff, 0 0 2px #fff; }
 .fm em.up { color: var(--red); } .fm em.dn { color: var(--blue); }
-.fm.worn i { filter: grayscale(1); opacity: .7; }
+.fm.worn > i { filter: grayscale(1); opacity: .7; }
 
 .hub { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 .hub-btn { position: relative; display: flex; align-items: center; gap: 8px; padding: 9px 10px; text-align: left; border-radius: 12px; min-width: 0; }
@@ -708,3 +708,8 @@ body[data-view="bulk"] #app { padding-bottom: 96px; }
 .dex-h { display: flex; align-items: baseline; gap: 6px; margin: 14px 0 6px; font-size: 14px; }
 .dex-h small { font-size: 11px; color: var(--muted, #8a7f72); font-weight: 700; }
 .dex-h .dex-note { margin-left: auto; font-size: 10.5px; font-weight: 700; padding: 1px 6px; border-radius: 6px; background: #f3ede3; color: #6d5f50; }
+
+/* スコア表: 先攻・後攻の見出し */
+.box-team { display: flex; align-items: center; gap: 6px; margin: 12px 0 4px; font-size: 14px; }
+.box-team span { font-size: 11px; font-weight: 800; padding: 1px 6px; border-radius: 6px; background: #24463a; color: #fff; }
+.box-team.mine { color: var(--red); }

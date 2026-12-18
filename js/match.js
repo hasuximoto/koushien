@@ -30,6 +30,11 @@ function createMatch(home, away, seed) {
   const ch = p => rng() < p;
   const pk = arr => arr[Math.floor(rng() * arr.length)];
   const teams = [away, home];
+  // スコア表を先攻・後攻に分けるため、選手にどちらのチームかの印を付ける（0=先攻 1=後攻）
+  teams.forEach((t, i) => {
+    const tag = o => { if (o && typeof o === 'object') o.side = i; };
+    t.order.forEach(tag); (t.bench || []).forEach(b => { tag(b); tag(b.pit); }); t.pitchers.forEach(p => { tag(p); tag(p.bat); });
+  });
   const L = (tr, f) => (tr && tr[f]) || 0;
   const gs = {
     inning: 1, half: 0, outs: 0, bases: [null, null, null], score: [0, 0], hits: [0, 0], line: [[], []],
@@ -51,12 +56,12 @@ function createMatch(home, away, seed) {
   const box = { bat: {}, pit: {}, batOrder: [], pitOrder: [] };
   const bs = b => {
     if (!b.uid) return null;
-    if (!box.bat[b.uid]) { box.bat[b.uid] = Object.fromEntries(BAT_KEYS.map(k => [k, 0])); box.batOrder.push({ uid: b.uid, name: b.name, icon: b.icon, pos: b.pos }); }
+    if (!box.bat[b.uid]) { box.bat[b.uid] = Object.fromEntries(BAT_KEYS.map(k => [k, 0])); box.batOrder.push({ uid: b.uid, name: b.name, icon: b.icon, pos: b.pos, side: b.side }); }
     return box.bat[b.uid];
   };
   const ps = p => {
     if (!p.uid) return null;
-    if (!box.pit[p.uid]) { box.pit[p.uid] = Object.fromEntries(PIT_KEYS.map(k => [k, 0])); box.pitOrder.push({ uid: p.uid, name: p.name, icon: p.icon }); }
+    if (!box.pit[p.uid]) { box.pit[p.uid] = Object.fromEntries(PIT_KEYS.map(k => [k, 0])); box.pitOrder.push({ uid: p.uid, name: p.name, icon: p.icon, side: p.side }); }
     return box.pit[p.uid];
   };
   const add = (o, k, v = 1) => { if (o) o[k] += v; };

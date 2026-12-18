@@ -1016,18 +1016,28 @@ const statsOf = p => Object.assign(STAT0(), p.stats || {});
 // 試合のスコア表（わが校の打撃・投手成績）
 function boxHTML(g) {
   const b = g.box;
-  const bat = b.batOrder.map(x => {
+  const batRow = x => {
     const s = b.bat[x.uid];
     return `<tr><td class="nm">${x.icon}${x.name}<small>${x.pos ? POS_NAME[x.pos] : '代打'}</small></td><td>${s.ab}</td><td class="${s.h ? 'hl' : ''}">${s.h}</td><td>${s.rbi}</td><td class="${s.hr ? 'hl' : ''}">${s.hr}</td><td>${s.bb}</td><td>${s.k}</td><td>${s.sb}</td></tr>`;
-  }).join('');
-  const pit = b.pitOrder.filter(x => b.pit[x.uid].bf).map(x => {
+  };
+  const pitRow = x => {
     const s = b.pit[x.uid];
     const dec = g.decision && g.decision.uid === x.uid ? (g.decision.w ? '<b class="cg">勝</b>' : '<b class="cb">負</b>') : '';
     return `<tr><td class="nm">${x.icon}${x.name} ${dec}</td><td>${ipText(s.outs)}</td><td>${s.ph}</td><td>${s.pr}</td><td>${s.pbb}</td><td class="${s.pk >= 8 ? 'hl' : ''}">${s.pk}</td></tr>`;
-  }).join('');
-  return `<div class="box-wrap"><table class="box">
+  };
+  // 先攻・後攻に分ける（印のない古い記録は、わが校の分として扱う）
+  const mineSide = g.away.mine ? 0 : 1;
+  const sideOf = x => (x.side === undefined ? mineSide : x.side);
+  const teamBox = side => {
+    const t = side === 0 ? g.away : g.home;
+    const bat = b.batOrder.filter(x => sideOf(x) === side).map(batRow).join('');
+    const pit = b.pitOrder.filter(x => sideOf(x) === side && b.pit[x.uid].bf).map(pitRow).join('');
+    if (!bat && !pit) return '';
+    return `<h4 class="box-team ${t.mine ? 'mine' : ''}"><span>${side === 0 ? '先攻' : '後攻'}</span>${t.name}</h4><div class="box-wrap"><table class="box">
     <tr><th>打撃</th><th>打数</th><th>安打</th><th>打点</th><th>本塁打</th><th>四球</th><th>三振</th><th>盗塁</th></tr>${bat}</table>
     <table class="box"><tr><th>投手</th><th>回</th><th>安打</th><th>失点</th><th>四球</th><th>三振</th></tr>${pit}</table></div>`;
+  };
+  return teamBox(0) + teamBox(1);
 }
 
 // ---------- 試合 ----------
