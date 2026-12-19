@@ -1361,7 +1361,7 @@ VIEWS.draft = function renderDraft() {
   app.innerHTML = `
     <h2>🎖️ ドラフト登録</h2>
     <p>登録した選手は、次の周回以降に<b>特殊能力を引き継いで</b>入部してきます。登録を重ねるほど世代が上がり、初期能力と限界も上がります（1世代ごとに+2、最大+10）。</p>
-    <p class="muted">ランク${pd.rank}なので <b>${pd.slots}人</b> まで登録できます（S：3人／A：2人／それ以外：1人）。</p>
+    <p class="muted">候補は最後に3年生だった選手全員です。ランク${pd.rank}なので <b>${pd.slots}人</b> まで登録できます（S：3人／A：2人／それ以外：1人）。</p>
     ${cards}
     <div class="sticky-bottom row"><button class="ghost" data-act="skip">登録しない</button><span class="spacer"></span>
       <button class="primary" data-act="ok" ${pd.chosen.length ? '' : 'disabled'}>${pd.chosen.length}人を登録する</button></div>`;

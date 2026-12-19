@@ -1266,9 +1266,11 @@ function graduate(run, meta) {
 
 // ---------- ドラフト登録 ----------
 const draftSlots = rank => ({ S: 3, A: 2 }[rank] || 1);
+// 登録候補は最後の時点で3年生だった選手全員（同じ選手が2人いたら総合の高い方）。3年生がいなければ全部員
 function draftCandidates(run) {
   const best = {};
-  for (const p of run.players.concat(run.alumni || [])) if (!best[p.tid] || overall(p) > overall(best[p.tid])) best[p.tid] = p;
+  const sr = run.players.filter(p => p.grade >= 3);
+  for (const p of (sr.length ? sr : run.players)) if (!best[p.tid] || overall(p) > overall(best[p.tid])) best[p.tid] = p;
   return Object.values(best).sort((a, b) => overall(b) - overall(a));
 }
 function registerDraft(meta, p) {
@@ -1312,7 +1314,7 @@ function completeRun(run, meta) {
   meta.history.unshift({ no: meta.runs, school: run.school, total: fs.total, rank: fs.rank, titles: run.titles, nat: Object.values(run.natTitles || {}).reduce((a, b) => a + b, 0), cal: 2, chain: run.maxChain || 0, date: new Date().toISOString().slice(0, 10) });
   meta.history = meta.history.slice(0, 50);
   const unlocks = UNLOCK_MESSAGES.filter(u => u.runs > before && u.runs <= meta.runs).map(u => u.text);
-  meta.pendingDraft = { slots: draftSlots(fs.rank), rank: fs.rank, cands: draftCandidates(run).slice(0, 12), chosen: [] };
+  meta.pendingDraft = { slots: draftSlots(fs.rank), rank: fs.rank, cands: draftCandidates(run), chosen: [] };
   const achs = checkAchievements(meta, { kind: 'final', fs, run });
   saveMeta(meta);
   clearRun();
