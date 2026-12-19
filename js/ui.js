@@ -31,7 +31,13 @@ function traitGroups(p) {
 const catCls = cat => 'c-' + (cat === '*' ? 'A' : cat);
 // 分類ごとに1行（左に分類名、右に特殊能力）
 const traitTags = p => { const gs = traitGroups(p); return gs.length ? `<div class="trrows">${gs.map(g => `<div class="trrow"><span class="trrow-l ${catCls(g.cat)}">${TRAIT_CAT[g.cat].short}</span><span class="trrow-t">${g.list.map(traitTag).join('')}</span></div>`).join('')}</div>` : ''; };
-const effText = eff => Object.entries(eff).map(([k, v]) => `${STAT_LABEL[k] || SUB_LABEL[k]}${v > 0 ? '+' : ''}${v}`).join('、');
+const effText = eff => {
+  // 全球種に同じ値がつくときは「全球種+2」とまとめる
+  const allP = PITCH_KEYS.every(k => eff[k] !== undefined && eff[k] === eff[PITCH_KEYS[0]]);
+  const list = Object.entries(eff).filter(([k]) => !(allP && PITCH_KEYS.includes(k))).map(([k, v]) => `${STAT_LABEL[k] || SUB_LABEL[k]}${v > 0 ? '+' : ''}${v}`);
+  if (allP) list.push(`全球種${eff[PITCH_KEYS[0]] > 0 ? '+' : ''}${eff[PITCH_KEYS[0]]}`);
+  return list.join('、');
+};
 function slotOf(p) {
   if (!run || !run.order) return null;
   const i = run.order.findIndex(s => s.uid === p.uid);
@@ -542,7 +548,7 @@ VIEWS.bulk = function renderBulk() {
     const allOn = ts.every(t => !b.off.includes(keyOf(t)));
     const head = `<button class="bk-p ${allOn ? 'on' : ''}" data-pk="${p.uid}"><span class="ck">${allOn ? '✔' : ''}</span><span class="ic">${p.icon}</span><span class="nm"><b>${p.name}</b><small>${p.grade}年・${posText(p)}${starters.has(p.uid) ? '・スタメン' : ''}</small></span>
       ${isLb ? '' : `<span class="bk-r"><span class="bar ${p.tsuya < 30 ? 'low' : ''}"><i style="width:${p.tsuya}%"></i></span><small>ツヤ${Math.floor(p.tsuya)}・${ts[0].cost}P</small></span>`}</button>`;
-    const stats = isLb ? `<div class="bk-stats">${ts.map(t => { const on = !b.off.includes(keyOf(t)); return `<button class="fchip ${on ? 'on' : ''}" data-k="${keyOf(t)}">${STAT_LABEL[t.k]} ${Math.round(p.cap[t.k])}→${Math.min(STAT_MAX, Math.round(p.cap[t.k]) + 5)}<small>${t.cost}P</small></button>`; }).join('')}</div>` : '';
+    const stats = isLb ? `<div class="bk-stats">${ts.map(t => { const on = !b.off.includes(keyOf(t)); return `<button class="fchip ${on ? 'on' : ''}" data-k="${keyOf(t)}">${STAT_LABEL[t.k]} ${Math.round(p.cap[t.k])}→${Math.min(STAT_MAX, Math.round(p.cap[t.k]) + lbStep(p))}<small>${t.cost}P</small></button>`; }).join('')}</div>` : '';
     return `<div class="card bk-card">${head}${stats}</div>`;
   }).join('');
   app.innerHTML = `${topbar()}
@@ -595,7 +601,7 @@ VIEWS.compat = function renderCompat() {
   app.innerHTML = `${topbar()}
     ${teamHead('compat')}
     <p class="muted">特定の選手がそろうと能力が上下します。3人以上で発動するものや、全員そろわないと発動しないものも。見つけた相性は図鑑に記録されます。</p>
-    ${comps.length ? comps.map(c => `<div class="card compat-card tier-${c.tier}"><div class="row"><b>${c.name}</b><span class="tag tr-${c.tier === 'blue' ? 'good' : c.tier}">${COMPAT_TIER_NAME[c.tier]}</span></div>
+    ${comps.length ? comps.slice().sort((a, b) => ({ rainbow: 0, gold: 1, blue: 2 })[a.tier] - ({ rainbow: 0, gold: 1, blue: 2 })[b.tier]).map(c => `<div class="card compat-card tier-${c.tier}"><div class="row"><b>${c.name}</b><span class="tag tr-${c.tier === 'blue' ? 'good' : c.tier}">${COMPAT_TIER_NAME[c.tier]}</span></div>
       <div style="font-size:13px">${c.members.filter(m => have.has(m)).map(nameOf).join(' × ')}</div>
       <div class="muted" style="font-size:12px">${effText(c.eff)}</div></div>`).join('') : '<p>いまのチームには発動している相性がありません。</p>'}`;
   bind({ back: () => go('week') });
@@ -655,14 +661,15 @@ function showPlayer(uid, tab) {
       ${badge(p.s[k])}
       <div class="sb"><div class="sbar"><i style="width:${p.s[k] / STAT_MAX * 100}%"></i><b style="left:${p.cap[k] / STAT_MAX * 100}%"></b></div>
         <small>${fmt(p.s[k])}<span class="muted"> / 限界${fmt(p.cap[k])}</span></small></div>
-      <button class="small lb ${atCap(p, k) && canLimitBreak(p, k) ? 'hot' : ''}" data-lb="${k}" ${run.P < cost || !canLimitBreak(p, k) ? 'disabled' : ''}>${lb >= LB_MAX ? '突破済' : `限界+5<small>${cost}P (${lb}/${LB_MAX})</small>`}</button>
+      <button class="small lb ${atCap(p, k) && canLimitBreak(p, k) ? 'hot' : ''}" data-lb="${k}" ${run.P < cost || !canLimitBreak(p, k) ? 'disabled' : ''}>${lbMaxOf(p, k) === 0 ? '突破不可' : lb >= lbMaxOf(p, k) ? '突破済' : p.cap[k] >= STAT_MAX ? '上限' : `限界+${lbStep(p)}<small>${cost}P (${lb}/${lbMaxOf(p, k)})</small>`}</button>
     </div>`;
   };
-  const subNote = role => (p.role !== role && !p.twoWay) ? `<p class="muted note">本職ではないため、練習での伸びは×${p.subGrow}です。</p>` : '';
+  const trBonusText = (pl, role) => { const b = traitBonus(pl, role); return b ? `（${b > 0 ? '+' : ''}${Math.round(b * 10) / 10}）` : ''; };
+  const subNote = role =>(p.role !== role && !p.twoWay) ? `<p class="muted note">本職ではないため、練習での伸びは×${p.subGrow}です。</p>` : '';
   const unlearned = PITCH_KEYS.filter(k => !(p.s[k] > 0));
   const panes = {};
-  panes.F = `<div class="pd-sum">野手総合 ${obadge(overallF(p))}<span class="muted">守備適性の上位3つも含む</span></div>${STAT_KEYS.F.map(statRow).join('')}${subNote('F')}`;
-  panes.P = `<div class="pd-sum">投手総合 ${obadge(overallP(p))}<span class="muted">変化球 ${badge(pitchValue(p.s))}</span></div>${STAT_KEYS.P.map(statRow).join('')}
+  panes.F = `<div class="pd-sum">野手総合 ${obadge(overallF(p))}<span class="muted">守備適性の上位3つ・特殊能力${trBonusText(p, 'F')}も含む</span></div>${STAT_KEYS.F.map(statRow).join('')}${subNote('F')}`;
+  panes.P = `<div class="pd-sum">投手総合 ${obadge(overallP(p))}<span class="muted">変化球 ${badge(pitchValue(p.s))}　特殊能力${trBonusText(p, 'P')}も含む</span></div>${STAT_KEYS.P.map(statRow).join('')}
     ${unlearned.length ? `<p class="muted note">未習得の球種：${unlearned.map(k => STAT_LABEL[k]).join('・')}（変化球練習で覚えることがあります）</p>` : ''}${subNote('P')}`;
   panes.D = `
     <div class="apt-grid">${POSITIONS.map(pos => `<div class="apt ${slot && slot.pos === pos ? 'now' : ''} ${p.apt[pos] < 50 ? 'weak' : ''}">
@@ -677,6 +684,7 @@ function showPlayer(uid, tab) {
     <div class="trait-box">${trs.length ? traitGroups(p).map(g => `<div class="trait-cat ${catCls(g.cat)}"><b>${TRAIT_CAT[g.cat].label}</b><small class="muted">${TRAIT_CAT[g.cat].when}</small></div><div class="trt-grid">${g.list.map(t => `<button class="tag trt tr-${t.tier}${trLen(t.name)}" data-trd="${t.fam}">${t.name}</button>`).join('')}</div>`).join('') + '<div class="tr-desc muted">特殊能力をタップすると説明が出ます</div>' : '<span class="muted">なし</span>'}</div>
     <div class="sec-h">サブ能力</div>
     <div class="sub-grid">${SUB_KEYS.map(k => { const v = subv(run, p, k), bonus = v - p.sub[k]; return `<div title="${SUB_DESC[k]}"><span>${k === 'spirit' ? 'スピリット' : SUB_LABEL[k]}</span>${badge(v)}<small class="bonus ${bonus > 0 ? 'cg' : 'cb'}">${bonus ? `${bonus > 0 ? '+' : ''}${Math.round(bonus)}` : ''}</small></div>`; }).join('')}</div>
+    ${(tplOf(p) || {}).gtype ? `<div class="muted" style="font-size:12px;margin-top:4px">成長タイプ：<b>${GROWTH_TYPES[tplOf(p).gtype].name}</b>（${GROWTH_TYPES[tplOf(p).gtype].desc}）</div>` : ""}
     <div class="sec-h">アイテム <span class="muted">（所持 ⭐${meta.stars}）</span></div>
     <div class="item-grid">${ITEMS.map(it => `<button class="item-tile" data-item="${it.id}" ${meta.stars < it.cost ? 'disabled' : ''}>
       <span class="ic">${it.icon}</span><b>${it.name}</b><small>${it.desc}</small><span class="cost">⭐${it.cost}</span></button>`).join('')}</div>`;
@@ -1393,7 +1401,7 @@ VIEWS.dex = function renderDex() {
     const cell = t => {
       const seen = d.players[t.id], unlocked = t.school ? schoolOpen(meta, t.school) : t.unlock <= meta.runs;
       const gen = meta.draft[t.id] ? meta.draft[t.id].gen : 0;
-      return `<div class="${seen ? 'tap' : 'locked'}" ${seen ? `data-tpl="${t.id}"` : ''}>${gen ? `<i class="dgen">🎖️${gen}</i>` : ''}<span class="ic">${seen ? t.icon : '❔'}</span>${seen ? t.name : unlocked ? '未遭遇' : t.school ? '未解放' : `${t.unlock}周で解放`}<br><span class="muted">${seen ? (t.style || (t.role === 'P' ? '投手' : '野手')) + '・★' + t.tier : ''}</span></div>`;
+      return `<div class="${seen ? 'tap' : 'locked'}" ${seen ? `data-tpl="${t.id}"` : ''}>${gen ? `<i class="dgen">🎖️${gen}</i>` : ''}<span class="ic">${seen ? t.icon : '❔'}</span>${seen ? t.name : unlocked ? '未遭遇' : t.school ? '未解放' : `${t.unlock}周で解放`}<br><span class="muted">${seen ? (t.style || (t.role === 'P' ? '投手' : '野手')) : ''}</span></div>`;
     };
     const groups = [{ label: '✏️ 文房具', list: PLAYER_TEMPLATES.filter(t => !t.school), note: '' }].concat(RIVAL_SCHOOL_DEFS.map(s => ({
       label: `🏫 ${s.name}`, list: PLAYER_TEMPLATES.filter(t => t.school === s.id),
@@ -1406,10 +1414,17 @@ VIEWS.dex = function renderDex() {
     body = list.map(s => d[tab][s.id]
       ? `<div class="card staff-card"><div class="row"><span class="ic">${s.icon}</span><div><b>${s.name}</b><div class="muted" style="font-size:12px">${s.desc}</div></div></div>${tab === 'coaches' ? coachStats(s) : managerStats(s)}</div>`
       : `<div class="card muted">？？？ ${s.unlock > meta.runs ? `（${s.unlock}周で登場）` : '── まだ出会っていない'}</div>`).join('');
-  } else if (tab === 'compats') body = COMPATS.map(c => d.compats[c.id]
+  } else if (tab === 'compats') {
+    // 見つけた相性は全部、まだのものは金・虹と手作りの青だけ「？？？」で並べ、自動の青は件数だけ出す
+    const tierOrd = { rainbow: 0, gold: 1, blue: 2 };
+    const found = COMPATS.filter(c => d.compats[c.id]).sort((a, b) => tierOrd[a.tier] - tierOrd[b.tier]);
+    const rest = COMPATS.filter(c => !d.compats[c.id]);
+    const autoLeft = rest.filter(c => c.auto).length;
+    body = `<p class="muted">見つけた相性 ${found.length}/${COMPATS.length}。青の相性は同じ特徴（紙・金属・音など）を持つ2人でも発動します。</p>` + found.concat(rest.filter(c => !c.auto).sort((a, b) => tierOrd[a.tier] - tierOrd[b.tier])).map(c => d.compats[c.id]
     ? `<div class="card compat-card tier-${c.tier}"><div class="row"><b>${c.name}</b><span class="tag tr-${c.tier === 'blue' ? 'good' : c.tier}">${COMPAT_TIER_NAME[c.tier]}</span><span class="muted" style="font-size:12px">${c.need === 'all' ? '全員必須' : `${c.need || 2}人以上`}</span></div>
        <div style="font-size:13px">${c.members.map(nameOf).join('・')}</div><div class="muted" style="font-size:12px">${effText(c.eff)}</div></div>`
-    : `<div class="card muted">？？？ ── <span class="tag tr-${c.tier === 'blue' ? 'good' : c.tier}">${COMPAT_TIER_NAME[c.tier]}</span> 選手の組み合わせを試して見つけよう</div>`).join('');
+    : `<div class="card muted">？？？ ── <span class="tag tr-${c.tier === 'blue' ? 'good' : c.tier}">${COMPAT_TIER_NAME[c.tier]}</span> 選手の組み合わせを試して見つけよう</div>`).join('') + (autoLeft ? `<div class="card muted">？？？ ── <span class="tag tr-good">青</span> ほかに ${autoLeft}件の青の相性がかくれています</div>` : '');
+  }
   else if (tab === 'traits') body = ['F', 'P', '*'].map(cat => `<div class="trait-cat ${catCls(cat)}"><b>${TRAIT_CAT[cat].label}</b><small class="muted">${TRAIT_CAT[cat].when}</small></div>` + Object.entries(TRAIT_FAMILIES).filter(([, fam]) => fam.role === cat).map(([f, fam]) => `<div class="card"><div class="muted" style="font-size:12px">${fam.desc}</div><div class="traits">${Object.keys(fam.names).map(Number).sort((a, b) => a - b).map(lv => d.traits[`${f}:${lv}`] ? `<span class="tag tr-${traitTier(lv)}">${fam.names[lv]}</span>` : '<span class="tag">？？？</span>').join('')}</div></div>`).join('')).join('');
   else if (tab === 'events') body = `<div class="ev-list">${EVENT_IDS().map(id => `<div class="${d.events[id] ? '' : 'locked'}">${d.events[id] ? eventTitle(id) : '？？？'}</div>`).join('')}</div>`;
   else {
@@ -1543,7 +1558,7 @@ function showTemplate(id) {
   const pitchNone = t.role === 'P' || t.sub ? PITCH_KEYS.filter(k => !pf.stat[k]).map(k => STAT_LABEL[k]) : [];
   modal(`
     <div class="tp-head"><span class="ic">${t.icon}</span><div><h2 style="margin:0">${t.name}${pf.gen ? ` <span class="tag awake">🎖️${pf.gen}世代目</span>` : ''}</h2>
-      <div class="muted">${t.style || (t.role === 'P' ? '投手' : '野手')}・★${t.tier}${t.school ? `・${RIVAL_SCHOOL_DEFS.find(s => s.id === t.school).name}` : t.unlock ? `・${t.unlock}周で解放` : ''}</div></div></div>
+      <div class="muted">${t.style || (t.role === 'P' ? '投手' : '野手')}${t.school ? `・${RIVAL_SCHOOL_DEFS.find(s => s.id === t.school).name}` : t.unlock ? `・${t.unlock}周で解放` : ''}</div></div></div>
     <p class="muted" style="font-size:12px">1年生が入部希望で入ってくるときの目安です（実際は個体差やスカウトの種類で上下します）。<br>
       ${pf.gen ? `ドラフト登録${pf.gen}世代目なので、本職の初期能力と限界が<b>+${pf.db}</b>されています。` : 'まだドラフト登録されていないので、初期＝現在です。'}</p>
     <table class="tp-table">
@@ -1553,6 +1568,7 @@ function showTemplate(id) {
     ${pitchNone.length ? `<p class="muted" style="font-size:12px">持っていない球種：${pitchNone.join('・')}</p>` : ''}
     <h3>サブ能力の目安</h3>
     <div class="sub-grid">${['grow', 'brk', 'rot'].map(k => `<div><span>${SUB_LABEL[k]}</span>${badge(pf.sub[k])}</div>`).join('')}</div>
+    ${t.gtype ? `<p style="font-size:13px">成長タイプ：<b>${GROWTH_TYPES[t.gtype].name}</b> <span class="muted">（${GROWTH_TYPES[t.gtype].desc}）</span></p>` : ''}
     <p class="muted" style="font-size:12px">覚醒力・安定感・チームスピリット・うんは個体差が大きい能力です。</p>
     <h3>特殊能力</h3>
     <div class="tp-tr"><span class="muted">初期</span><div class="traits">${trTags(pf.trBase)}</div></div>

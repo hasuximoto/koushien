@@ -7,7 +7,7 @@ const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const chance = p => Math.random() < p;
 function shuffle(a) { a = a.slice(); for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; }
 
-const STAT_MAX = 120;
+const STAT_MAX = 100; // 能力の上限（相性の補正だけはこれを超えて計算される）
 const SUB_MAX = 150;
 
 function rankOf(v) {
@@ -21,7 +21,7 @@ function rankOf(v) {
   if (v >= 30) return 'F';
   return 'G';
 }
-const veloKmh = v => Math.round(112 + v * 0.45);
+const veloKmh = v => Math.round(110 + v * 0.6); // 100で170km/h
 
 // ---------- メタ（周回をまたぐ）データ ----------
 const META_KEY = 'bungu9_meta_v1';
@@ -87,13 +87,24 @@ function pitchValue(s) {
   return v[0] * 0.75 + (v[1] || 0) * 0.15 + (v[2] || 0) * 0.07 + Math.min(4, v.length - 1) * 1.5;
 }
 const avgKeys = (p, keys) => keys.reduce((a, k) => a + p.s[k], 0) / keys.length;
-// 野手総合: 6能力の平均＋守備適性（上位3ポジション）による補正
+// 特殊能力による総合値の加点（段階ごと。悪い段階は減点）。role: 'F'=打撃・守備＋共通, 'P'=投球＋共通
+const TRAIT_OVR_PT = { '-2': -3, '-1': -1.5, 1: 1.5, 2: 3, 3: 5, 4: 8 };
+function traitBonus(p, role) {
+  let b = 0;
+  for (const f in p.tr || {}) {
+    const fam = TRAIT_FAMILIES[f];
+    if (!fam || !p.tr[f] || (fam.role !== role && fam.role !== '*')) continue;
+    b += TRAIT_OVR_PT[p.tr[f]] || 0;
+  }
+  return b;
+}
+// 野手総合: 6能力の平均＋守備適性（上位3ポジション）による補正＋特殊能力
 function overallF(p) {
   const top3 = POSITIONS.map(pos => p.apt[pos]).sort((a, b) => b - a).slice(0, 3);
   const aptAvg = top3.reduce((a, b) => a + b, 0) / 3;
-  return avgKeys(p, STAT_KEYS.F) + (aptAvg - 50) * 0.08;
+  return avgKeys(p, STAT_KEYS.F) + (aptAvg - 50) * 0.08 + traitBonus(p, 'F');
 }
-const overallP = p => (p.s.velo + p.s.ctrl + p.s.stam + pitchValue(p.s)) / 4;
+const overallP = p => (p.s.velo + p.s.ctrl + p.s.stam + pitchValue(p.s)) / 4 + traitBonus(p, 'P');
 function overall(p) { return Math.max(overallF(p), overallP(p)); }
 function roleLabel(p) {
   const f = overallF(p), pp = overallP(p);
@@ -125,7 +136,7 @@ function nextDown(fam, lv) {
 }
 // 良い方向に1段階（fam省略時はランダム）。金(3)・虹(4)へは上がりにくい
 function raiseTrait(p, fam, opts = {}) {
-  const fams = fam ? [fam] : shuffle(Object.keys(TRAIT_FAMILIES).filter(f => famAllowed(p, f)));
+  const fams = fam ? [fam] : shuffle(Object.keys(TRAIT_FAMILIES).filter(f => famAllowed(p, f) && (!opts.role || TRAIT_FAMILIES[f].role === opts.role)));
   for (const f of fams) {
     const lv = tlv(p, f), to = nextUp(f, lv);
     if (to === null) continue;
@@ -248,7 +259,7 @@ function fillSubStats(tpl, s, cap, bonus) {
     if (k in s) continue;
     if (PITCH_KEYS.includes(k) && !(base[k] > 0)) { s[k] = 0; cap[k] = 0; continue; }
     s[k] = clamp(base[k] + rnd(-5, 5) + bonus * (tpl.sub ? 1 : 0.5), 5, 100);
-    cap[k] = clamp(Math.round(base[k] + (tpl.sub ? 34 + tpl.tier * 4 : 24) + rnd(-6, 8)), Math.round(s[k]) + 5, 100);
+    cap[k] = clamp(Math.round(base[k] + (tpl.sub ? (tpl.room[k] || 20) : 24) + rnd(-4, 4)), Math.round(s[k]) + 3, STAT_MAX);
   }
 }
 
@@ -265,10 +276,10 @@ function templateProfile(tpl, meta) {
     if (b === null || (PITCH_KEYS.includes(k) && !(b > 0))) { stat[k] = null; cap[k] = null; continue; }
     if (main) {
       stat[k] = { base: b, now: Math.min(100, b + db) };
-      cap[k] = { base: Math.min(100, b + 34 + tpl.tier * 4 + 1), now: Math.min(100 + db, b + 34 + tpl.tier * 4 + 1 + db) };
+      cap[k] = { base: tplCap(tpl, k), now: Math.min(STAT_MAX, tplCap(tpl, k) + db) };
     } else { // 二刀流・準二刀流の本職でない側（世代ボーナスは半分ではなく全部のる）
       stat[k] = { base: b, now: Math.min(100, b + db) };
-      cap[k] = { base: Math.min(100, b + 34 + tpl.tier * 4 + 1), now: Math.min(100, b + 34 + tpl.tier * 4 + 1) };
+      cap[k] = { base: tplCap(tpl, k, tpl.sub), now: tplCap(tpl, k, tpl.sub) };
     }
   }
   const sub = {
@@ -282,16 +293,19 @@ function templateProfile(tpl, meta) {
 
 function makePlayer(run, tpl, grade, quality, meta) {
   // quality: 0=入部希望, 1=スカウト, 2=裏スカウト, 3=伝説のスカウト
-  const gradeBonus = (grade - 1) * 7;
-  const qBonus = quality * 3;
+  // 学年の補正（能力ごと）: 2年 +5〜15、3年 +11〜20 ／ スカウトの補正: +1〜10、裏 +3〜15、伝説 +5〜20（球速だけ半分）
+  const gradeRoll = () => (grade === 2 ? rnd(5, 15) : grade >= 3 ? rnd(11, 20) : 0);
+  const scoutRoll = () => [0, rnd(1, 10), rnd(3, 15), rnd(5, 20)][quality] || 0;
+  const gradeBonus = grade === 2 ? 10 : grade >= 3 ? 15.5 : 0; // 本職でない側に使う平均値
   const d = meta && meta.draft && meta.draft[tpl.id];
   const db = d ? draftBonus(d.gen) : 0;
   const s = {}, cap = {};
   for (const k of STAT_KEYS[tpl.role]) {
     const b = tpl.base[k];
     if (PITCH_KEYS.includes(k) && !(b > 0)) { s[k] = 0; cap[k] = 0; continue; }
-    s[k] = clamp(b + rnd(-6, 6) + gradeBonus + qBonus + db, 10, 100);
-    cap[k] = clamp(Math.round(b + 34 + tpl.tier * 4 + rnd(-8, 10) + quality * 3 + db), Math.round(s[k]) + 5, 100 + db);
+    const add = (gradeRoll() + scoutRoll()) * (k === 'velo' ? 0.5 : 1);
+    s[k] = clamp(b + rnd(-2, 2) + add + db, 1, STAT_MAX);
+    cap[k] = clamp(Math.round(b + (tpl.room[k] || 20) + rnd(-4, 4) + quality * 3 + db), Math.round(s[k]) + 3, STAT_MAX);
   }
   fillSubStats(tpl, s, cap, gradeBonus + db);
   const twoWay = tpl.style === '二刀流';
@@ -304,9 +318,13 @@ function makePlayer(run, tpl, grade, quality, meta) {
   };
   // ドラフト登録された選手は特殊能力を引き継ぐ（同じ系統は高い方）
   if (d) for (const [f, lv] of Object.entries(d.traits || {})) if (TRAIT_FAMILIES[f] && (lv > tlv(p, f) || (lv < 0 && !p.tr[f]))) p.tr[f] = lv;
-  // スカウトほど特殊能力が付きやすい（すでに持つ系統なら段階が上がる）
-  const extra = [chance(0.25) ? 1 : 0, 1, 2, 3][quality];
-  for (let i = 0; i < extra; i++) raiseTrait(p, null, { goldRate: quality >= 3 ? 0.3 : 0.1, rainbowRate: 0 });
+  // 上級生ほど特殊能力が多い（2年 2〜4個、3年 3〜5個を1段階アップ）
+  const gExtra = grade === 2 ? rint(2, 4) : grade >= 3 ? rint(3, 5) : 0;
+  for (let i = 0; i < gExtra; i++) raiseTrait(p, null, { goldRate: 0.1, rainbowRate: 0 });
+  // スカウトほど特殊能力が付きやすい（スカウト 1〜3個、裏 2〜4個、伝説 3〜5個）。野手総合と投手総合の高い方の特殊能力が優先
+  const qExtra = [chance(0.25) ? 1 : 0, rint(1, 3), rint(2, 4), rint(3, 5)][quality];
+  const tRole = overallF(p) >= overallP(p) ? 'F' : 'P';
+  for (let i = 0; i < qExtra; i++) raiseTrait(p, null, { goldRate: quality >= 3 ? 0.3 : 0.1, rainbowRate: 0, role: quality ? tRole : null }) || raiseTrait(p, null, { goldRate: 0.1, rainbowRate: 0 });
   if (quality === 0 && chance(0.25)) lowerTrait(p);
   return p;
 }
@@ -318,8 +336,9 @@ function migratePlayer(p) {
   const tpl = PLAYER_TEMPLATES.find(t => t.id === p.tid);
   if (!tpl) return;
   p.icon = tpl.icon; // アイコンは常に最新の絵に
-  // 以前のバージョンで限界に小数が入っていたものを整数に
-  for (const k in p.cap) if (typeof p.cap[k] === 'number') p.cap[k] = Math.round(p.cap[k]);
+  // 以前のバージョンで限界に小数が入っていたものを整数に。上限が120→100になったので超えている分は100に
+  for (const k in p.cap) if (typeof p.cap[k] === 'number') p.cap[k] = Math.min(STAT_MAX, Math.round(p.cap[k]));
+  for (const k in p.s) if (typeof p.s[k] === 'number') p.s[k] = Math.min(STAT_MAX, p.s[k]);
   if (!p.apt) p.apt = genApt(tpl, 0);
   if (p.subGrow === undefined) { p.subGrow = subGrowOf(tpl); p.style = tpl.style; p.twoWay = tpl.style === '二刀流'; }
   // 旧「守備」→ 守備力・肩力・捕球、旧「変化球」→ 球種
@@ -483,7 +502,7 @@ function genCandidates(run, meta, n, quality) {
   const pool = unlockedTemplates(meta);
   const owned = new Set(run.players.map(p => p.tid).concat((run.recruit ? run.recruit.candidates : []).map(c => c.tid)));
   let cands;
-  if (quality === 3) cands = pool.filter(t => t.tier >= 2); // 伝説: ティア2以上から完全ランダム
+  if (quality === 3) cands = pool.filter(t => t.rank >= 3); // 伝説: ランク3以上から完全ランダム
   else {
     const maxTier = clamp(1 + Math.ceil(quality / 1.5) + (run.pop >= 60 ? 1 : 0) + school.tierBonus, 1, 4);
     cands = pool.filter(t => t.tier <= maxTier);
@@ -540,7 +559,7 @@ function autoFill(run, meta) {
       const fresh = pool.filter(t => !owned().has(t.id));
       const t = pick(fresh.length ? fresh : pool);
       const p = makePlayer(run, t, 1, 0, null);
-      for (const k of mainKeys(p)) if (p.s[k] > 0) p.s[k] = Math.max(10, p.s[k] - 6);
+      for (const k of mainKeys(p)) if (p.s[k] > 0) p.s[k] = Math.max(1, p.s[k] - 6);
       p.autoJoined = true;
       run.players.push(p);
       dexAdd(meta, 'players', p.tid);
@@ -691,14 +710,18 @@ function aptUp(run, p, pos) {
   if (run.P < c || p.apt[pos] >= 100) return false;
   run.P -= c; p.apt[pos] = Math.min(100, p.apt[pos] + 10); return true;
 }
-// 限界突破は1能力につき最大4段階。段階が進むほど高い
+// 限界突破は1能力につき最大4段階。何段階できるかは選手・能力ごとに違う（0〜4）。段階が進むほど高い
 const LB_MAX = 4;
+const tplOf = p => PLAYER_TEMPLATES_BY_ID[p.tid];
+const lbMaxOf = (p, k) => { const t = tplOf(p); return t && t.lbMax && t.lbMax[k] !== undefined ? t.lbMax[k] : 2; };
+// 1回の限界突破で上がる量: 突破力が高いほど大きい（2〜10）
+const lbStep = p => clamp(Math.round(2 + (p.sub ? p.sub.brk : 50) * 0.08), 2, 10);
 const limitBreakCost = (p, k, run) => Math.round((40 + Math.max(0, p.cap[k] - 50) * 1.6) * (1 + (p.lb[k] || 0) * 0.35) * (run ? brkDiscount(run, p) : 1));
-const canLimitBreak = (p, k) => p.cap[k] > 0 && p.cap[k] < STAT_MAX && (p.lb[k] || 0) < LB_MAX;
+const canLimitBreak = (p, k) => p.cap[k] > 0 && p.cap[k] < STAT_MAX && (p.lb[k] || 0) < lbMaxOf(p, k);
 function limitBreak(run, p, k) {
   const c = limitBreakCost(p, k, run);
   if (run.P < c || !canLimitBreak(p, k)) return false;
-  run.P -= c; p.cap[k] = Math.min(STAT_MAX, p.cap[k] + 5); p.lb[k] = (p.lb[k] || 0) + 1; if (p.capNote) delete p.capNote[k]; return true;
+  run.P -= c; p.cap[k] = Math.min(STAT_MAX, p.cap[k] + lbStep(p)); p.lb[k] = (p.lb[k] || 0) + 1; if (p.capNote) delete p.capNote[k]; return true;
 }
 const maintainCost = (p, run) => Math.round(15 + (run ? wearRate(run, p) : 2) * 12);
 function maintain(run, p) {
@@ -941,10 +964,10 @@ function buildRivalTeam(name, level, rng) {
   const rtr = () => { const tr = {}; if (R() < 0.15 + level / 400) tr[pk(['chance', 'hr', 'run', 'eye', 'clutch'])] = ri(1, 2); if (R() < 0.12) tr[pk(['contact', 'defense', 'chance'])] = -1; return tr; };
   const POS8 = ['捕', '一', '二', '三', '遊', '左', '中', '右'];
   for (let i = 0; i < 8; i++) {
-    const v = () => cl(level + rr(-12, 12), 10, 110);
+    const v = () => cl(level + rr(-12, 12), 10, STAT_MAX);
     order.push({ name: `${i + 1}番`, icon: '🧢', pos: POS8[i], meet: v(), power: v(), speed: v(), arm: v(), field: v() * aptFactor(80), tr: rtr(), luck: 40 });
   }
-  const pv = () => cl(level + rr(-6, 10), 10, 115);
+  const pv = () => cl(level + rr(-6, 10), 10, STAT_MAX);
   const ptr = () => (R() < 0.3 ? { [pk(['heavy', 'kshot', 'pinch', 'nobi'])]: ri(1, 2) } : {});
   const pitchers = [
     { name: 'エース', icon: '🧢', velo: pv(), ctrl: pv(), stam: pv(), brk: pv(), tr: ptr(), lead: 0 },
@@ -960,19 +983,19 @@ function buildSchoolTeam(def, level, rng) {
   const R = rng || Math.random, rr = (a, b) => a + R() * (b - a);
   const cl = (v, a, b) => Math.max(a, Math.min(b, v));
   const all = PLAYER_TEMPLATES.filter(t => t.school === def.id);
-  const tierAdj = t => (t.tier - 2) * 2.5 - 2;
+  const tierAdj = t => (t.rank - 2.5) * 1.4 - 1;
   // 毎試合すこしだけ顔ぶれが変わる（控えの起用）
-  const pick = list => list.map(t => ({ t, k: t.tier * 10 + rr(0, 14) })).sort((a, b) => b.k - a.k).map(x => x.t);
+  const pick = list => list.map(t => ({ t, k: t.rank * 6 + rr(0, 14) })).sort((a, b) => b.k - a.k).map(x => x.t);
   const fielders = pick(all.filter(t => t.role === 'F')), pitchersT = pick(all.filter(t => t.role === 'P'));
   const scaleF = t => {
-    const b = t.base, avg = (b.meet + b.power + b.speed + b.field) / 4, s = cl(level + tierAdj(t) + rr(-4, 4), 10, 115) / avg;
-    const v = x => Math.round(cl(x * s, 8, 120));
+    const b = t.base, avg = (b.meet + b.power + b.speed + b.field) / 4, s = cl(level + tierAdj(t) + rr(-4, 4), 10, 98) / avg;
+    const v = x => Math.round(cl(x * s, 1, STAT_MAX));
     return { meet: v(b.meet), power: v(b.power), speed: v(b.speed), arm: v(b.arm), field: v(b.field) };
   };
   const toBat = (t, pos, i) => Object.assign({ uid: 'r' + t.id + i, name: t.name, icon: t.icon, pos, tr: convertOldTraits(t.traits), luck: 40 }, scaleF(t));
   const toPit = t => {
     const b = t.base, brk = Math.max(...PITCH_KEYS.map(k => b[k] || 0)), avg = (b.velo + b.ctrl + b.stam + brk) / 4;
-    const s = cl(level - 1 + tierAdj(t) + rr(-3, 4), 10, 118) / avg, v = x => Math.round(cl(x * s, 8, 120));
+    const s = cl(level - 1 + tierAdj(t) + rr(-3, 4), 10, 98) / avg, v = x => Math.round(cl(x * s, 1, STAT_MAX));
     return { uid: 'rp' + t.id, name: t.name, icon: t.icon, velo: v(b.velo), ctrl: v(b.ctrl), stam: v(b.stam), brk: v(brk), tr: convertOldTraits(t.traits), lead: 0 };
   };
   // ポジションごとに本職を優先して埋める（守備の要から）
@@ -1030,9 +1053,10 @@ const nextTurnDay = day => { const x = TURN_DAYS_OF_YEAR.find(t => t > day); ret
 function rivalLevel(run, id, round) {
   const c = COMPS[id];
   const months = (run.year - 1) * 12 + run.day / 30.4;
-  let lv = 33 + months * 1.15 + c.lv + round * c.step;
+  // 能力の上限が100で選手ごとに限界があるため、相手の伸びは緩やか（v0.0.17で1.15→0.65）
+  let lv = 33 + months * 0.65 + c.lv + round * c.step;
   if (run.school === 'weak') lv += 2;
-  if (run.school === 'strong') lv += 3;
+  if (run.school === 'strong') lv += 11;
   return lv;
 }
 function startComp(run, id) {

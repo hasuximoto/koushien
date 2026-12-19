@@ -1,6 +1,6 @@
 // ===== ぶんぐナイン ゲームデータ =====
 // ゲームのバージョン（更新したら上げる。タイトル画面に表示）
-const GAME_VERSION = '0.0.16';
+const GAME_VERSION = '0.0.17';
 // 選手テンプレート: [id, 名前, アイコン, 役割(P/F), 守備位置, ティア(1-4), 能力a,b,c,d, 成長力, 突破力, すりへりやすさ(1-4), 特殊能力[], 解放周回]
 // 野手(F)の能力: ミート, パワー, 走力, 守備 / 投手(P)の能力: 球速, コントロール, スタミナ, 変化球
 const PLAYER_TEMPLATES_RAW = [
@@ -127,6 +127,97 @@ const PLAYER_TEMPLATES = PLAYER_TEMPLATES_RAW.map(r => {
     school: r[15] || null, // 相手校の選手（その学校に勝った次の周回から入部できる）
   };
 });
+
+// ===== 選手ランク（隠しパラメータ 1〜7）・能力の振り幅・能力ごとの限界 =====
+// 上のテンプレートの能力は「得意・不得意の形」として使い、ランクに合わせて作り直す。
+// ランクの人数比は 44/31/12/6/3.5/1.5/2%（上位ほど少ないピラミッド）。
+const RANK_SHARE = [0.44, 0.31, 0.12, 0.06, 0.035, 0.015, 0.02];
+const RANK_MEAN = [0, 30, 38, 46, 53, 60, 68, 80]; // ランクごとの初期能力の平均の目安
+const RANK_ROOM = r => 15 + r * 3; // 初期能力から限界までの伸びしろの目安（能力ごとに上下する）
+const RANK_TIER = [0, 1, 2, 2, 3, 3, 4, 4]; // 勧誘・スカウトの出やすさの区分（旧ティア相当）
+const STAT_AMP = 1.9; // 得意・不得意の差の強調（大きいほど尖った選手になる）
+// 成長タイプ（名前のイメージで決める。ここにない選手は「ふつう」＝能力ごとにランダム）
+//  bloom  大器晩成：白紙・のびる・ふえる・形が変わる道具。初期は低めだが伸びしろが大きく、突破もしやすい
+//  break  突破型：刃を折る・けずる・芯を出す・こえる道具。限界突破の回数が多く、1回の量も大きい
+//  done   完成型：はかる・きまった形の道具。初期は高めだが伸びしろは小さく、突破もしにくい
+//  fragile 割れもの：ガラス・折れやすい道具。伸びしろはあるが、限界突破はほとんどできない
+const GROWTH_TYPES = {
+  bloom: { name: '大器晩成', desc: '初期は低めだが、伸びしろが大きい', shift: -3, room: 12, grow: 0.1, brk: 0, lb: [0, 0, 0.2, 0.55] },
+  break: { name: '突破型', desc: '限界突破の回数が多く、1回の量も大きい', shift: 0, room: -4, grow: 0, brk: 0.25, lb: [0, 0, 0, 0.3] },
+  done: { name: '完成型', desc: '初期は高めだが、伸びしろは小さい', shift: 5, room: -8, grow: -0.05, brk: -0.1, lb: [0.3, 0.7, 1, 1] },
+  fragile: { name: '割れもの', desc: '伸びしろはあるが、限界突破はほとんどできない', shift: 2, room: 6, grow: 0, brk: -0.15, lb: [0.6, 1, 1, 1] },
+};
+// lb: 限界突破できる回数の分布（乱数xが lb[0]未満→0回, lb[1]未満→1回, lb[2]未満→2回, lb[3]未満→3回, それ以上→4回）
+const GROWTH_TYPE_IDS = {
+  bloom: ['chibipencil', 'origami', 'gayoshi', 'note', 'notebook', 'looseleaf', 'sketchbook', 'genko', 'memo', 'tapemeasure', 'binder', 'clay', 'kneaded',
+    'hanshi', 'shikishi', 'tanzaku', 'ehon', 'sponge', 'kyokasho', 'renrakucho', 'nisshi', 'toshocard', 'file', 'shinchokei', 'hulahoop', 'jumprope', 'gakkyubunko'],
+  break: ['cutter', 'sharp', 'sharpener', 'pencil', 'redpencil', 'colorpencil', 'pencil2b', 'crayon', 'goldorigami', 'fountain', 'shredder', 'drill', 'saw',
+    'itonoko', 'hammer', 'chisel', 'kiri', 'tobibako', 'hurdle', 'tetsubo', 'baton', 'kagi', 'trophy', 'scissors', 'punch'],
+  done: ['ruler', 'triangle', 'protractor', 'compass', 'calculator', 'abacus', 'balance', 'hakari', 'metronome', 'stopwatch', 'tokei', 'calendar', 'jikanwari',
+    'stamp', 'kochohanko', 'rakkan', 'labeler', 'printer', 'copyki', 'pasokon', 'jisho', 'kanjijiten', 'eigojisho', 'tehon', 'kakejiku', 'seisekihyo', 'shiryoku'],
+  fragile: ['beaker', 'flask', 'testtube', 'prepara', 'bulb', 'loupe', 'magnifier', 'yunomi', 'suiteki', 'chalk', 'lead', 'taionkei', 'goggles', 'shiruwan'],
+};
+const GROWTH_TYPE_OF = Object.fromEntries(Object.entries(GROWTH_TYPE_IDS).flatMap(([g, ids]) => ids.map(id => [id, g])));
+(() => {
+  const hash = s => { let h = 2166136261; for (const c of s) h = Math.imul(h ^ c.charCodeAt(0), 16777619); return h >>> 0; };
+  const rand = (id, salt) => (hash(id + ':' + salt) % 10000) / 10000; // 選手ごとに毎回同じ乱数
+  const cl = (v, a, b) => Math.max(a, Math.min(b, Math.round(v)));
+  const prim = t => (t.role === 'F' ? ['meet', 'power', 'speed', 'field'] : ['velo', 'ctrl', 'stam', 'pitch']);
+  const val = (o, k) => (k === 'pitch' ? Math.max(0, ...PITCH_KEYS.map(x => o[x] || 0)) : o[k]);
+  const mean = (t, o) => prim(t).reduce((a, k) => a + val(o, k), 0) / 4;
+  // ランク: 元のティアが高い順→能力が高い順に並べて、上から人数比で割り当てる
+  const N = PLAYER_TEMPLATES.length;
+  const sorted = PLAYER_TEMPLATES.slice().sort((a, b) => b.tier - a.tier || mean(b, b.base) - mean(a, a.base) || (a.id < b.id ? -1 : 1));
+  let at = 0;
+  for (let r = 7; r >= 1; r--) {
+    const n = r === 1 ? N - at : Math.round(N * RANK_SHARE[r - 1]);
+    for (let i = 0; i < n && at < N; i++) sorted[at++].rank = r;
+  }
+  // 能力を作り直す（形はそのまま、差を広げる）
+  const remake = (t, o, role, shift, isMain) => {
+    const keys = role === 'F' ? ['meet', 'power', 'speed', 'field'] : ['velo', 'ctrl', 'stam', 'pitch'];
+    const m = keys.reduce((a, k) => a + val(o, k), 0) / 4;
+    const nv = {};
+    for (const k of keys) nv[k] = cl(m + shift + (val(o, k) - m) * STAT_AMP + (rand(t.id, k + role) - 0.5) * 12, 1, 95);
+    const out = {};
+    if (role === 'F') {
+      const pos = isMain ? t.pos : '中';
+      Object.assign(out, { meet: nv.meet, power: nv.power, speed: nv.speed, field: nv.field });
+      out.arm = cl(nv.field + (ARM_BY_POS[pos] || 0) + (rand(t.id, 'arm') - 0.5) * 24, 1, 95);
+      out.catch = cl(nv.field + (CATCH_BY_POS[pos] || 0) + (rand(t.id, 'catch') - 0.5) * 20, 1, 95);
+    } else {
+      Object.assign(out, { velo: nv.velo, ctrl: nv.ctrl, stam: nv.stam });
+      const ps = PITCH_KEYS.filter(k => o[k] > 0).sort((a, b) => o[b] - o[a]);
+      for (const k of PITCH_KEYS) out[k] = 0;
+      ps.forEach((k, i) => { out[k] = cl(nv.pitch - i * 10 + (rand(t.id, k) - 0.5) * 8, 1, 95); });
+    }
+    return out;
+  };
+  for (const t of PLAYER_TEMPLATES) {
+    t.gtype = GROWTH_TYPE_OF[t.id] || null;
+    const G = t.gtype ? GROWTH_TYPES[t.gtype] : null;
+    if (G) { t.grow = Math.round((t.grow + G.grow) * 100) / 100; t.brk = Math.round((t.brk + G.brk) * 100) / 100; }
+    const target = RANK_MEAN[t.rank] + (rand(t.id, 'lv') - 0.5) * 12 + (G ? G.shift : 0);
+    const shift = target - mean(t, t.base);
+    t.base = remake(t, t.base, t.role, shift, true);
+    if (t.sub) t.sub = remake(t, t.sub, t.role === 'F' ? 'P' : 'F', shift, false);
+    t.tier = RANK_TIER[t.rank];
+    // 能力ごとの伸びしろ（得意な能力ほど伸びしろも大きい）と、限界突破できる回数（0〜4回）
+    t.room = {}; t.lbMax = {};
+    for (const src of [t.base, t.sub]) {
+      if (!src) continue;
+      for (const k in src) {
+        if (!(src[k] > 0)) continue;
+        t.room[k] = Math.max(4, Math.round(RANK_ROOM(t.rank) + (G ? G.room : 0) + (src[k] - target) * 0.4 + (rand(t.id, 'room' + k) - 0.5) * 24));
+        const x = rand(t.id, 'lb' + k), lb = G ? G.lb : [0.15, 0.35, 0.6, 0.8];
+        t.lbMax[k] = x < lb[0] ? 0 : x < lb[1] ? 1 : x < lb[2] ? 2 : x < lb[3] ? 3 : 4;
+      }
+    }
+  }
+})();
+// テンプレートの能力の限界（乱数なし）
+const tplCap = (t, k, src) => Math.min(100, (src || t.base)[k] + (t.room[k] || 20));
+const PLAYER_TEMPLATES_BY_ID = Object.fromEntries(PLAYER_TEMPLATES.map(t => [t.id, t]));
 
 // 対戦校（分野ごとの13校。定義は data_roster.js の RIVAL_SCHOOL_DEFS）
 const RIVAL_SCHOOLS = RIVAL_SCHOOL_DEFS.filter(s => !s.boss).map(s => s.name);
